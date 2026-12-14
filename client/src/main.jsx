@@ -1,3 +1,4 @@
+
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -19,7 +20,7 @@ const OUTCOMES = [
 
 function getProbability(value) {
   const number = Number(String(value ?? "").replace("%", "").trim());
-  return Number.isFinite(number) && number > 0 && number < 100
+  return Number.isFinite(number) && number >= 0 && number <= 100
     ? number
     : null;
 }
@@ -103,6 +104,207 @@ function getRecommendation(rows) {
   return candidates[0] || null;
 }
 
+function ProbabilityBar({ label, value }) {
+  const number = getProbability(value);
+
+  return (
+    <div className="model-probability">
+      <div className="value-row-heading">
+        <b>{label}</b>
+        <strong>{number === null ? "N/D" : `${number.toFixed(1)}%`}</strong>
+      </div>
+      <div className="form-track">
+        <div
+          className="form-fill"
+          style={{ width: `${number ?? 0}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function StatisticalAnalysis({ model }) {
+  if (!model) return null;
+
+  if (!model.available) {
+    return (
+      <section className="analysis-card">
+        <div className="card-title">
+          <span>02</span>
+          <div>
+            <h2>Modello statistico</h2>
+            <p>Previsioni basate sui dati recenti</p>
+          </div>
+        </div>
+        <div className="no-recommendation">
+          <CircleAlert size={20} />
+          <div>
+            <b>Dati insufficienti</b>
+            <p>{model.reason || "Non ci sono abbastanza partite recenti."}</p>
+            <p>
+              Partite analizzate: casa {model.sample?.home ?? 0},
+              trasferta {model.sample?.away ?? 0}.
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const outcomes = model.outcomes || {};
+  const goals = model.goals || {};
+  const expected = model.goalsExpected || {};
+
+  return (
+    <>
+      <section className="analysis-card">
+        <div className="card-title">
+          <span>02</span>
+          <div>
+            <h2>Probabilità 1X2</h2>
+            <p>Modello statistico Poisson</p>
+          </div>
+        </div>
+
+        <div className="probability-grid">
+          {[
+            ["1", "Vittoria casa", outcomes.home],
+            ["X", "Pareggio", outcomes.draw],
+            ["2", "Vittoria trasferta", outcomes.away]
+          ].map(([label, name, value]) => (
+            <div className="probability-card" key={label}>
+              <small>{label}</small>
+              <b>{value == null ? "N/D" : `${value}%`}</b>
+              <span>{name}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="model-bars">
+          <ProbabilityBar label="Vittoria casa" value={outcomes.home} />
+          <ProbabilityBar label="Pareggio" value={outcomes.draw} />
+          <ProbabilityBar label="Vittoria trasferta" value={outcomes.away} />
+        </div>
+      </section>
+
+      <section className="analysis-card">
+        <div className="card-title">
+          <span>03</span>
+          <div>
+            <h2>Previsione gol</h2>
+            <p>Probabilità Under / Over</p>
+          </div>
+        </div>
+
+        <div className="probability-grid">
+          {[
+            ["Over 1.5", goals.over15],
+            ["Under 1.5", goals.under15],
+            ["Over 2.5", goals.over25],
+            ["Under 2.5", goals.under25],
+            ["Over 3.5", goals.over35],
+            ["Under 3.5", goals.under35]
+          ].map(([label, value]) => (
+            <div className="probability-card" key={label}>
+              <small>{label}</small>
+              <b>{value == null ? "N/D" : `${value}%`}</b>
+              <span>Probabilità stimata</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="model-bars">
+          <ProbabilityBar label="Over 1.5" value={goals.over15} />
+          <ProbabilityBar label="Over 2.5" value={goals.over25} />
+          <ProbabilityBar label="Over 3.5" value={goals.over35} />
+        </div>
+      </section>
+
+      <section className="analysis-card">
+        <div className="card-title">
+          <span>04</span>
+          <div>
+            <h2>Doppia chance</h2>
+            <p>Probabilità degli esiti combinati</p>
+          </div>
+        </div>
+
+        <div className="probability-grid">
+          {[
+            ["1X", "Casa o pareggio", outcomes.oneX],
+            ["X2", "Pareggio o trasferta", outcomes.xTwo],
+            ["12", "Una delle due vince", outcomes.twelve]
+          ].map(([label, name, value]) => (
+            <div className="probability-card" key={label}>
+              <small>{label}</small>
+              <b>{value == null ? "N/D" : `${value}%`}</b>
+              <span>{name}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="analysis-card">
+        <div className="card-title">
+          <span>05</span>
+          <div>
+            <h2>Gol attesi</h2>
+            <p>Stima dei gol per squadra</p>
+          </div>
+        </div>
+
+        <div className="probability-grid">
+          <div className="probability-card">
+            <small>CASA</small>
+            <b>{expected.home ?? "N/D"}</b>
+            <span>Gol attesi</span>
+          </div>
+          <div className="probability-card">
+            <small>TRASFERTA</small>
+            <b>{expected.away ?? "N/D"}</b>
+            <span>Gol attesi</span>
+          </div>
+          <div className="probability-card">
+            <small>TOTALE</small>
+            <b>{expected.total ?? "N/D"}</b>
+            <span>Gol attesi</span>
+          </div>
+        </div>
+      </section>
+
+      <section className="analysis-card">
+        <div className="card-title">
+          <span>06</span>
+          <div>
+            <h2>Risultati esatti più probabili</h2>
+            <p>Le cinque combinazioni con probabilità maggiore</p>
+          </div>
+        </div>
+
+        <div className="best-odds-table">
+          {(model.topScores || []).map((score, index) => (
+            <div className="best-odds-row" key={score.score}>
+              <b>#{index + 1} · {score.score}</b>
+              <span>Risultato esatto</span>
+              <strong>{score.probability}%</strong>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <div className="responsible-note">
+        <ShieldCheck size={17} />
+        <p>
+          Modello statistico Poisson basato sulle ultime partite disponibili.
+          Campione: {model.sample?.home ?? 0} partite casa e
+          {" "}{model.sample?.away ?? 0} partite trasferta.
+          Le percentuali sono stime, non garanzie.
+        </p>
+      </div>
+    </>
+  );
+}
+
 function App() {
   const [mode, setMode] = useState("today");
   const [league, setLeague] = useState("Tutti");
@@ -120,6 +322,7 @@ function App() {
   const [selected, setSelected] = useState(null);
   const [selectedOddsItem, setSelectedOddsItem] = useState(null);
   const [analysis, setAnalysis] = useState(null);
+  const [statisticalModel, setStatisticalModel] = useState(null);
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
 
@@ -131,9 +334,7 @@ function App() {
       const response = await fetch(`/api/fixtures?mode=${nextMode}`);
       const data = await response.json();
 
-      if (!response.ok) {
-        throw new Error(data.error || "Impossibile caricare le partite.");
-      }
+      if (!response.ok) throw new Error(data.error || "Impossibile caricare le partite.");
 
       setFixtures(data.fixtures || []);
       setLastUpdated(new Date());
@@ -152,9 +353,7 @@ function App() {
       const response = await fetch("/api/odds");
       const data = await response.json();
 
-      if (!response.ok) {
-        throw new Error(data.error || "Errore nel caricamento delle quote.");
-      }
+      if (!response.ok) throw new Error(data.error || "Errore nel caricamento delle quote.");
 
       setOdds(data.odds || []);
     } catch (err) {
@@ -169,6 +368,7 @@ function App() {
     setSelected(null);
     setSelectedOddsItem(null);
     setAnalysis(null);
+    setStatisticalModel(null);
     setAnalysisError("");
     setAnalysisLoading(true);
   }
@@ -181,11 +381,11 @@ function App() {
       const response = await fetch(`/api/analysis/${fixture.fixture.id}`);
       const data = await response.json();
 
-      if (!response.ok) {
-        throw new Error(data.error || "Analisi non disponibile.");
-      }
+      if (!response.ok) throw new Error(data.error || "Analisi non disponibile.");
 
+      setSelected(data.fixture || fixture);
       setAnalysis(data.analysis);
+      setStatisticalModel(data.statisticalModel || null);
     } catch (err) {
       setAnalysisError(err.message);
     } finally {
@@ -208,12 +408,11 @@ function App() {
       const response = await fetch(`/api/analysis/search?${params}`);
       const data = await response.json();
 
-      if (!response.ok) {
-        throw new Error(data.error || "Partita non trovata.");
-      }
+      if (!response.ok) throw new Error(data.error || "Partita non trovata.");
 
       setSelected(data.fixture);
       setAnalysis(data.analysis);
+      setStatisticalModel(data.statisticalModel || null);
     } catch (err) {
       setAnalysisError(err.message);
     } finally {
@@ -226,6 +425,7 @@ function App() {
     setSelected(null);
     setSelectedOddsItem(null);
     setAnalysis(null);
+    setStatisticalModel(null);
     setAnalysisError("");
   }
 
@@ -250,9 +450,7 @@ function App() {
   const visibleOdds = useMemo(
     () => odds
       .filter(item => oddsLeague === "Tutti" || item.league === oddsLeague)
-      .sort((a, b) =>
-        new Date(a.commence_time) - new Date(b.commence_time)
-      ),
+      .sort((a, b) => new Date(a.commence_time) - new Date(b.commence_time)),
     [odds, oddsLeague]
   );
 
@@ -286,7 +484,6 @@ function App() {
             <small>FOOTBALL INTELLIGENCE</small>
           </span>
         </button>
-
         <div className="live-indicator"><i /> DATI REALI</div>
       </header>
 
@@ -303,7 +500,7 @@ function App() {
             <div className="hero-stats">
               <div><Trophy /><b>5</b><small>Campionati</small></div>
               <div><BrainCircuit /><b>1X2</b><small>Mercato analizzato</small></div>
-              <div><ShieldCheck /><b>API</b><small>Fonti dati</small></div>
+              <div><ShieldCheck /><b>AI</b><small>Modello statistico</small></div>
             </div>
           </section>
 
@@ -312,7 +509,6 @@ function App() {
               <span className="eyebrow">MATCH CENTER</span>
               <h2>{activeTab === "partite" ? "Partite" : "Confronto quote"}</h2>
             </div>
-
             <button
               className="icon-button"
               onClick={() => activeTab === "partite" ? loadFixtures() : loadOdds()}
@@ -326,15 +522,11 @@ function App() {
             <button
               className={activeTab === "partite" ? "active" : ""}
               onClick={() => setActiveTab("partite")}
-            >
-              Partite
-            </button>
+            >Partite</button>
             <button
               className={activeTab === "quote" ? "active" : ""}
               onClick={() => setActiveTab("quote")}
-            >
-              Quote
-            </button>
+            >Quote</button>
           </div>
 
           {error && <div className="error-box">{error}</div>}
@@ -342,27 +534,17 @@ function App() {
           {activeTab === "partite" && (
             <>
               <div className="mode-tabs sub-tabs">
-                <button
-                  className={mode === "live" ? "active" : ""}
-                  onClick={() => setMode("live")}
-                >
+                <button className={mode === "live" ? "active" : ""} onClick={() => setMode("live")}>
                   <span className="pulse" /> Live
                 </button>
-                <button
-                  className={mode === "today" ? "active" : ""}
-                  onClick={() => setMode("today")}
-                >
+                <button className={mode === "today" ? "active" : ""} onClick={() => setMode("today")}>
                   <CalendarDays size={15} /> Oggi
                 </button>
               </div>
 
               <div className="league-scroll">
                 {LEAGUES.map(name => (
-                  <button
-                    key={name}
-                    className={league === name ? "selected" : ""}
-                    onClick={() => setLeague(name)}
-                  >
+                  <button key={name} className={league === name ? "selected" : ""} onClick={() => setLeague(name)}>
                     {name}
                   </button>
                 ))}
@@ -370,8 +552,7 @@ function App() {
 
               {lastUpdated && (
                 <div className="updated">
-                  <Clock3 size={13} />
-                  Aggiornato alle {lastUpdated.toLocaleTimeString("it-IT")}
+                  <Clock3 size={13} /> Aggiornato alle {lastUpdated.toLocaleTimeString("it-IT")}
                 </div>
               )}
 
@@ -428,11 +609,7 @@ function App() {
             <section className="odds-list">
               <div className="league-scroll">
                 {LEAGUES.map(name => (
-                  <button
-                    key={name}
-                    className={oddsLeague === name ? "selected" : ""}
-                    onClick={() => setOddsLeague(name)}
-                  >
+                  <button key={name} className={oddsLeague === name ? "selected" : ""} onClick={() => setOddsLeague(name)}>
                     {name}
                   </button>
                 ))}
@@ -457,7 +634,6 @@ function App() {
                   <div className="odds-table">
                     {OUTCOMES.map(outcome => {
                       const best = getBestOdds(item, outcome.key);
-
                       return (
                         <div className="odds-line" key={outcome.key}>
                           <b>{outcome.label}</b>
@@ -471,13 +647,8 @@ function App() {
                     })}
                   </div>
 
-                  <button
-                    className="primary-button"
-                    onClick={() => openOddsAnalysis(item)}
-                  >
-                    <BrainCircuit size={17} />
-                    Analizza partita
-                    <ChevronRight size={17} />
+                  <button className="primary-button" onClick={() => openOddsAnalysis(item)}>
+                    <BrainCircuit size={17} /> Analizza partita <ChevronRight size={17} />
                   </button>
                 </article>
               ))}
@@ -500,9 +671,7 @@ function App() {
             <p>
               {selected?.league?.name || selectedOddsItem?.league || "Partita"}
               {selected?.fixture?.date || selectedOddsItem?.commence_time
-                ? ` · ${new Date(
-                    selected?.fixture?.date || selectedOddsItem?.commence_time
-                  ).toLocaleString("it-IT")}`
+                ? ` · ${new Date(selected?.fixture?.date || selectedOddsItem?.commence_time).toLocaleString("it-IT")}`
                 : ""}
             </p>
           </div>
@@ -517,10 +686,7 @@ function App() {
           {analysisError && (
             <div className="error-box">
               <CircleAlert size={20} />
-              <div>
-                <b>Analisi non disponibile</b>
-                <p>{analysisError}</p>
-              </div>
+              <div><b>Analisi non disponibile</b><p>{analysisError}</p></div>
             </div>
           )}
 
@@ -529,15 +695,12 @@ function App() {
               <section className="analysis-card">
                 <div className="card-title">
                   <span>01</span>
-                  <div><h2>Pronostico del modello</h2><p>Previsione fornita da API-Football</p></div>
+                  <div><h2>Pronostico del provider</h2><p>Indicazione fornita da API-Football</p></div>
                 </div>
 
                 <div className="provider-advice">
                   <small>INDICAZIONE DEL PROVIDER</small>
-                  <strong>
-                    {analysis.predictions?.advice ||
-                      "Il provider non ha fornito un pronostico testuale."}
-                  </strong>
+                  <strong>{analysis.predictions?.advice || "Pronostico testuale non disponibile."}</strong>
                 </div>
 
                 <div className="probability-grid">
@@ -551,17 +714,19 @@ function App() {
                 </div>
               </section>
 
+              <StatisticalAnalysis model={statisticalModel} />
+
               {selectedOddsItem && (
                 <>
                   <section className="analysis-card">
                     <div className="card-title">
-                      <span>02</span>
+                      <span>07</span>
                       <div><h2>Migliori quote disponibili</h2><p>Confronto tra gli operatori ricevuti da ODSS</p></div>
                     </div>
 
                     <div className="best-odds-table">
                       <div className="table-head">
-                        <span>Esito</span><span>Probabilità</span><span>Quota migliore</span>
+                        <span>Esito</span><span>Probabilità provider</span><span>Quota migliore</span>
                       </div>
 
                       {analysisRows.map(row => (
@@ -569,9 +734,7 @@ function App() {
                           <b>{row.label} <small>{row.name}</small></b>
                           <span>{row.probability || "N/D"}</span>
                           <strong>
-                            {row.best
-                              ? `${row.best.odd.toFixed(2)} · ${row.best.bookmaker.toUpperCase()}`
-                              : "N/D"}
+                            {row.best ? `${row.best.odd.toFixed(2)} · ${row.best.bookmaker.toUpperCase()}` : "N/D"}
                           </strong>
                         </div>
                       ))}
@@ -579,14 +742,14 @@ function App() {
 
                     <p className="small-note">
                       Le quote possono cambiare. Verifica sempre il prezzo direttamente
-                      sul sito dell'operatore prima di qualsiasi decisione.
+                      sul sito dell'operatore.
                     </p>
                   </section>
 
                   <section className="analysis-card">
                     <div className="card-title">
-                      <span>03</span>
-                      <div><h2>Valutazione delle quote</h2><p>Confronto tra probabilità stimata e quota disponibile</p></div>
+                      <span>08</span>
+                      <div><h2>Valutazione delle quote</h2><p>Confronto con la previsione del provider</p></div>
                     </div>
 
                     {analysisRows.map(row => (
@@ -595,7 +758,6 @@ function App() {
                           <b>{row.label} · {row.name}</b>
                           <span>{row.probability || "Probabilità N/D"}</span>
                         </div>
-
                         {row.best ? (
                           <div className="value-row-detail">
                             <span>Quota {row.best.odd.toFixed(2)} ({row.best.bookmaker.toUpperCase()})</span>
@@ -603,30 +765,26 @@ function App() {
                               {row.value > 0 ? "+" : ""}{row.value}%
                             </strong>
                           </div>
-                        ) : (
-                          <p className="small-note">Nessuna quota disponibile.</p>
-                        )}
+                        ) : <p className="small-note">Nessuna quota disponibile.</p>}
                       </div>
                     ))}
+
                     <p className="small-note">
-                      Il valore atteso è un calcolo teorico basato sulla previsione del provider,
-                      non una garanzia di profitto.
+                      Valore teorico basato sulle probabilità del provider, non garanzia di profitto.
                     </p>
                   </section>
 
                   <section className="recommendation-card">
                     <div className="card-title">
-                      <span>04</span>
+                      <span>09</span>
                       <div><h2>Indicazione statistica</h2><p>Valutazione automatica dei dati disponibili</p></div>
                     </div>
 
                     {recommendation ? (
                       <>
                         <div className="recommendation-pick">
-                          <small>SELEZIONE CON VALORE TEORICO POSITIVO</small>
-                          <strong>
-                            {recommendation.label} · {recommendation.name}
-                          </strong>
+                          <small>VALORE TEORICO POSITIVO</small>
+                          <strong>{recommendation.label} · {recommendation.name}</strong>
                           <div>
                             <span>Quota {recommendation.best.odd.toFixed(2)}</span>
                             <span>{recommendation.best.bookmaker.toUpperCase()}</span>
@@ -634,8 +792,7 @@ function App() {
                         </div>
                         <p>
                           La selezione presenta un valore matematico teorico positivo
-                          rispetto alla probabilità pubblicata dal provider.
-                          Questo non significa che sia probabile vincere la scommessa.
+                          rispetto alla previsione del provider. Non è una garanzia di vincita.
                         </p>
                       </>
                     ) : (
@@ -643,11 +800,7 @@ function App() {
                         <CircleAlert size={20} />
                         <div>
                           <b>Nessuna selezione con valore positivo evidente</b>
-                          <p>
-                            Con i dati disponibili non emerge una quota che superi
-                            la probabilità implicita del prezzo. Il modello non forza
-                            una raccomandazione.
-                          </p>
+                          <p>Il sistema non forza una raccomandazione.</p>
                         </div>
                       </div>
                     )}
@@ -655,30 +808,17 @@ function App() {
                 </>
               )}
 
-              {!selectedOddsItem && (
+              {!selectedOddsItem && !statisticalModel && (
                 <section className="analysis-card">
                   <div className="card-title">
                     <span>02</span>
-                    <div><h2>Altri dati</h2><p>Informazioni disponibili dal provider</p></div>
+                    <div><h2>Modello statistico</h2><p>Non disponibile per questa partita</p></div>
                   </div>
-                  <div className="data-line">
-                    <span>Previsione gol</span>
-                    <b>{analysis.predictions?.under_over || "Non disponibile"}</b>
-                  </div>
-                  <div className="data-line">
-                    <span>Vittoria o pareggio casa</span>
-                    <b>{analysis.predictions?.win_or_draw ? "Sì" : "Non indicato"}</b>
-                  </div>
+                  <p className="small-note">
+                    Il server non ha restituito una stima statistica.
+                  </p>
                 </section>
               )}
-
-              <div className="responsible-note">
-                <ShieldCheck size={17} />
-                <p>
-                  Le previsioni sono stime, non certezze. Non esiste una schedina
-                  garantita vincente. Gioca responsabilmente.
-                </p>
-              </div>
             </>
           )}
 

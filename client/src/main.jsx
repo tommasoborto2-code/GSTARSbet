@@ -30,8 +30,7 @@ function getValue(probability, odd) {
   const o = Number(odd);
 
   if (p === null || !Number.isFinite(o) || o <= 1) return null;
-
-  return Number(((((p / 100) * o) - 1) * 100).toFixed(2));
+  return Number((((p / 100) * o - 1) * 100).toFixed(2));
 }
 
 function getLocalDate(dateString) {
@@ -43,14 +42,48 @@ function getLocalDate(dateString) {
   }).format(new Date(dateString));
 }
 
+function bookmakerName(key) {
+  const value = String(key || "").toLowerCase();
+  if (value.includes("snai")) return "SNAI";
+  if (value.includes("sisal")) return "SISAL";
+  return String(key || "BOOKMAKER").toUpperCase();
+}
+
+function isSuspended(book, outcomeKey) {
+  const suspended = book?.suspended;
+  if (Array.isArray(suspended)) {
+    return suspended.includes(outcomeKey);
+  }
+  if (suspended && typeof suspended === "object") {
+    return Boolean(suspended[outcomeKey]);
+  }
+  return Boolean(suspended);
+}
+
+function getBookmakerEntries(item, outcomeKey) {
+  return (item?.bookmakers || [])
+    .map(book => {
+      const odd = Number(book.outcomes?.[outcomeKey]);
+      return {
+        bookmaker: book.key,
+        odd,
+        derivedFrom: book.derived_from || null,
+        suspended: isSuspended(book, outcomeKey),
+        stale: Boolean(book.stale),
+        quoteAgeSeconds: book.quoteAgeSeconds ?? null,
+        lastUpdate: book.last_update || null
+      };
+    })
+    .filter(entry =>
+      Number.isFinite(entry.odd) &&
+      entry.odd > 1 &&
+      !entry.suspended
+    );
+}
+
 function getBestOdds(item, outcomeKey) {
-  const entries = (item?.bookmakers || [])
-    .map(book => ({
-      bookmaker: book.key,
-      odd: Number(book.outcomes?.[outcomeKey]),
-      derivedFrom: book.derived_from || null
-    }))
-    .filter(entry => Number.isFinite(entry.odd) && entry.odd > 1);
+  const entries = getBookmakerEntries(item, outcomeKey)
+    .filter(entry => !entry.stale);
 
   if (!entries.length) return null;
 
@@ -64,21 +97,14 @@ function getOddsAnalysis(item, analysis) {
     const probability =
       analysis?.predictions?.percent?.[outcome.probabilityKey] ?? null;
 
-    const bookmakers = (item?.bookmakers || [])
-      .map(book => {
-        const odd = Number(book.outcomes?.[outcome.key]);
+    const bookmakers = getBookmakerEntries(item, outcome.key).map(book => ({
+      ...book,
+      value: getValue(probability, book.odd)
+    }));
 
-        return {
-          bookmaker: book.key,
-          odd,
-          derivedFrom: book.derived_from || null,
-          value: getValue(probability, odd)
-        };
-      })
-      .filter(entry => Number.isFinite(entry.odd) && entry.odd > 1);
-
-    const best = bookmakers.length
-      ? bookmakers.reduce((a, b) => b.odd > a.odd ? b : a)
+    const current = bookmakers.filter(book => !book.stale);
+    const best = current.length
+      ? current.reduce((a, b) => b.odd > a.odd ? b : a)
       : null;
 
     return {
@@ -102,6 +128,56 @@ function getRecommendation(rows) {
     .sort((a, b) => b.value - a.value);
 
   return candidates[0] || null;
+}
+
+function formatProviderAdvice(analysis) {
+  const predictions = analysis?.predictions || {};
+  const rawAdvice = predictions.advice || predictions.description || "";
+
+  const translations = [
+    [/home win|win for home|home victory/i, "1 · Vittoria squadra di casa"],
+    [/away win|win for away|away victory/i, "2 · Vittoria squadra ospite"],
+    [/draw|tie|stalemate/i, "X · Pareggio"],
+    [/double chance.*1x|1x.*double chance/i, "1X · Doppia chance casa o pareggio"],
+    [/double chance.*x2|x2.*double chance/i, "X2 · Doppia chance pareggio o ospite"],
+    [/both teams to score.*yes|btts.*yes/i, "GG · Entrambe le squadre segnano"],
+    [/both teams to score.*no|btts.*no/i, "NG · Almeno una squadra non segna"],
+    [/over\s*2[.,]5/i, "Over 2.5 · Almeno 3 gol"],
+    [/under\s*2[.,]5/i, "Under 2.5 · Massimo 2 gol"],
+    [/over\s*1[.,]5/i, "Over 1.5 · Almeno 2 gol"],
+    [/under\s*1[.,]5/i, "Under 1.5 · Massimo 1 gol"]
+  ];
+
+  for (const [pattern, label] of translations) {
+    if (pattern.test(rawAdvice)) return label;
+  }
+
+  const probabilities = predictions.percent || {};
+  const values = [
+    { label: "1", value: getProbability(probabilities.home) },
+    { label: "X", value: getProbability(probabilities.draw) },
+    { label: "2", value: getProbability(probabilities.away) }
+  ].filter(item => item.value !== null);
+
+  if (!values.length) {
+    return rawAdvice || "Indicazione del provider non disponibile.";
+  }
+
+  values.sort((a, b) => b.value - a.value);
+  return `${values[0].label} · Esito con probabilità più alta (${values[0].value}%)`;
+}
+
+function formatQuoteAge(seconds) {
+  if (seconds == null || !Number.isFinite(Number(seconds))) {
+    return "Aggiornamento non disponibile";
+  }
+
+  const minutes = Math.floor(Number(seconds) / 60);
+  if (minutes < 1) return "Aggiornata da meno di un minuto";
+  if (minutes < 60) return `Aggiornata ${minutes} min fa`;
+
+  const hours = Math.floor(minutes / 60);
+  return `Aggiornata ${hours} h fa`;
 }
 
 function ProbabilityBar({ label, value }) {
@@ -191,8 +267,8 @@ function StatisticalAnalysis({ model }) {
         <div className="card-title">
           <span>03</span>
           <div>
-            <h2>Previsione gol</h2>
-            <p>Probabilità Under / Over</p>
+            <h2>Mercati Over / Under</h2>
+            <p>Probabilità stimata dei gol</p>
           </div>
         </div>
 
@@ -225,7 +301,7 @@ function StatisticalAnalysis({ model }) {
           <span>04</span>
           <div>
             <h2>Doppia chance</h2>
-            <p>Probabilità degli esiti combinati</p>
+            <p>Mercati combinati</p>
           </div>
         </div>
 
@@ -305,6 +381,19 @@ function StatisticalAnalysis({ model }) {
   );
 }
 
+function OddsSource({ entry }) {
+  return (
+    <div className="small-note">
+      {bookmakerName(entry.bookmaker)}
+      {entry.derivedFrom
+        ? ` · quota derivata da ${entry.derivedFrom}`
+        : " · fonte bookmaker"}
+      {entry.stale ? " · NON AGGIORNATA" : ""}
+      {" · "}{formatQuoteAge(entry.quoteAgeSeconds)}
+    </div>
+  );
+}
+
 function App() {
   const [mode, setMode] = useState("today");
   const [league, setLeague] = useState("Tutti");
@@ -316,8 +405,8 @@ function App() {
   const [odds, setOdds] = useState([]);
   const [oddsLoading, setOddsLoading] = useState(false);
   const [oddsLeague, setOddsLeague] = useState("Tutti");
-
   const [activeTab, setActiveTab] = useState("partite");
+
   const [page, setPage] = useState("home");
   const [selected, setSelected] = useState(null);
   const [selectedOddsItem, setSelectedOddsItem] = useState(null);
@@ -334,7 +423,9 @@ function App() {
       const response = await fetch(`/api/fixtures?mode=${nextMode}`);
       const data = await response.json();
 
-      if (!response.ok) throw new Error(data.error || "Impossibile caricare le partite.");
+      if (!response.ok) {
+        throw new Error(data.error || "Impossibile caricare le partite.");
+      }
 
       setFixtures(data.fixtures || []);
       setLastUpdated(new Date());
@@ -353,7 +444,9 @@ function App() {
       const response = await fetch("/api/odds");
       const data = await response.json();
 
-      if (!response.ok) throw new Error(data.error || "Errore nel caricamento delle quote.");
+      if (!response.ok) {
+        throw new Error(data.error || "Errore nel caricamento delle quote.");
+      }
 
       setOdds(data.odds || []);
     } catch (err) {
@@ -381,10 +474,12 @@ function App() {
       const response = await fetch(`/api/analysis/${fixture.fixture.id}`);
       const data = await response.json();
 
-      if (!response.ok) throw new Error(data.error || "Analisi non disponibile.");
+      if (!response.ok) {
+        throw new Error(data.error || "Analisi non disponibile.");
+      }
 
       setSelected(data.fixture || fixture);
-      setAnalysis(data.analysis);
+      setAnalysis(data.analysis || null);
       setStatisticalModel(data.statisticalModel || null);
     } catch (err) {
       setAnalysisError(err.message);
@@ -408,10 +503,12 @@ function App() {
       const response = await fetch(`/api/analysis/search?${params}`);
       const data = await response.json();
 
-      if (!response.ok) throw new Error(data.error || "Partita non trovata.");
+      if (!response.ok) {
+        throw new Error(data.error || "Partita non trovata.");
+      }
 
-      setSelected(data.fixture);
-      setAnalysis(data.analysis);
+      setSelected(data.fixture || null);
+      setAnalysis(data.analysis || null);
       setStatisticalModel(data.statisticalModel || null);
     } catch (err) {
       setAnalysisError(err.message);
@@ -431,7 +528,6 @@ function App() {
 
   useEffect(() => {
     loadFixtures(mode);
-
     const interval = setInterval(() => loadFixtures(mode), 30000);
     return () => clearInterval(interval);
   }, [mode]);
@@ -450,7 +546,9 @@ function App() {
   const visibleOdds = useMemo(
     () => odds
       .filter(item => oddsLeague === "Tutti" || item.league === oddsLeague)
-      .sort((a, b) => new Date(a.commence_time) - new Date(b.commence_time)),
+      .sort((a, b) =>
+        new Date(a.commence_time) - new Date(b.commence_time)
+      ),
     [odds, oddsLeague]
   );
 
@@ -490,16 +588,17 @@ function App() {
       {page === "home" ? (
         <main>
           <section className="hero">
-            <div className="eyebrow"><Sparkles size={14} /> IL TUO CENTRO ANALISI</div>
+            <div className="eyebrow">
+              <Sparkles size={14} /> IL TUO CENTRO ANALISI
+            </div>
             <h1>Il calcio, <em>letto dai dati.</em></h1>
             <p>
               Partite, statistiche e confronto quote per i cinque
               principali campionati europei.
             </p>
-
             <div className="hero-stats">
               <div><Trophy /><b>5</b><small>Campionati</small></div>
-              <div><BrainCircuit /><b>1X2</b><small>Mercato analizzato</small></div>
+              <div><BrainCircuit /><b>1X2</b><small>Mercati analizzati</small></div>
               <div><ShieldCheck /><b>AI</b><small>Modello statistico</small></div>
             </div>
           </section>
@@ -511,7 +610,9 @@ function App() {
             </div>
             <button
               className="icon-button"
-              onClick={() => activeTab === "partite" ? loadFixtures() : loadOdds()}
+              onClick={() =>
+                activeTab === "partite" ? loadFixtures() : loadOdds()
+              }
               aria-label="Aggiorna"
             >
               <RefreshCw size={17} />
@@ -522,11 +623,15 @@ function App() {
             <button
               className={activeTab === "partite" ? "active" : ""}
               onClick={() => setActiveTab("partite")}
-            >Partite</button>
+            >
+              Partite
+            </button>
             <button
               className={activeTab === "quote" ? "active" : ""}
               onClick={() => setActiveTab("quote")}
-            >Quote</button>
+            >
+              Quote
+            </button>
           </div>
 
           {error && <div className="error-box">{error}</div>}
@@ -534,17 +639,27 @@ function App() {
           {activeTab === "partite" && (
             <>
               <div className="mode-tabs sub-tabs">
-                <button className={mode === "live" ? "active" : ""} onClick={() => setMode("live")}>
+                <button
+                  className={mode === "live" ? "active" : ""}
+                  onClick={() => setMode("live")}
+                >
                   <span className="pulse" /> Live
                 </button>
-                <button className={mode === "today" ? "active" : ""} onClick={() => setMode("today")}>
+                <button
+                  className={mode === "today" ? "active" : ""}
+                  onClick={() => setMode("today")}
+                >
                   <CalendarDays size={15} /> Oggi
                 </button>
               </div>
 
               <div className="league-scroll">
                 {LEAGUES.map(name => (
-                  <button key={name} className={league === name ? "selected" : ""} onClick={() => setLeague(name)}>
+                  <button
+                    key={name}
+                    className={league === name ? "selected" : ""}
+                    onClick={() => setLeague(name)}
+                  >
                     {name}
                   </button>
                 ))}
@@ -552,7 +667,8 @@ function App() {
 
               {lastUpdated && (
                 <div className="updated">
-                  <Clock3 size={13} /> Aggiornato alle {lastUpdated.toLocaleTimeString("it-IT")}
+                  <Clock3 size={13} />
+                  Aggiornato alle {lastUpdated.toLocaleTimeString("it-IT")}
                 </div>
               )}
 
@@ -569,9 +685,10 @@ function App() {
                       <span>{fixture.league?.name}</span>
                       <span>
                         {fixture.fixture?.status?.short === "NS"
-                          ? new Date(fixture.fixture.date).toLocaleTimeString("it-IT", {
-                              hour: "2-digit", minute: "2-digit"
-                            })
+                          ? new Date(fixture.fixture.date).toLocaleTimeString(
+                              "it-IT",
+                              { hour: "2-digit", minute: "2-digit" }
+                            )
                           : fixture.fixture?.status?.long || "In corso"}
                       </span>
                     </div>
@@ -609,7 +726,11 @@ function App() {
             <section className="odds-list">
               <div className="league-scroll">
                 {LEAGUES.map(name => (
-                  <button key={name} className={oddsLeague === name ? "selected" : ""} onClick={() => setOddsLeague(name)}>
+                  <button
+                    key={name}
+                    className={oddsLeague === name ? "selected" : ""}
+                    onClick={() => setOddsLeague(name)}
+                  >
                     {name}
                   </button>
                 ))}
@@ -620,20 +741,26 @@ function App() {
                 <span>partite con quote disponibili</span>
               </div>
 
-              {oddsLoading && <div className="notice">Caricamento quote…</div>}
+              {oddsLoading && (
+                <div className="notice">Caricamento quote…</div>
+              )}
 
               {visibleOdds.map(item => (
                 <article className="match-card odds-card" key={item.event_id}>
                   <div className="match-meta">
                     <span>{item.league}</span>
-                    <span>{new Date(item.commence_time).toLocaleString("it-IT")}</span>
+                    <span>
+                      {new Date(item.commence_time).toLocaleString("it-IT")}
+                    </span>
                   </div>
 
                   <h3>{item.home_team} <span>–</span> {item.away_team}</h3>
 
                   <div className="odds-table">
                     {OUTCOMES.map(outcome => {
+                      const entries = getBookmakerEntries(item, outcome.key);
                       const best = getBestOdds(item, outcome.key);
+
                       return (
                         <div className="odds-line" key={outcome.key}>
                           <b>{outcome.label}</b>
@@ -641,20 +768,34 @@ function App() {
                           <strong className={best ? "best-odd" : ""}>
                             {best ? best.odd.toFixed(2) : "N/D"}
                           </strong>
-                          <small>{best?.bookmaker?.toUpperCase() || "—"}</small>
+                          <small>
+                            {best ? bookmakerName(best.bookmaker) : "—"}
+                          </small>
                         </div>
                       );
                     })}
                   </div>
 
-                  <button className="primary-button" onClick={() => openOddsAnalysis(item)}>
-                    <BrainCircuit size={17} /> Analizza partita <ChevronRight size={17} />
+                  <div className="small-note">
+                    Quote ricevute dal feed ODSS. Il prezzo può variare
+                    presso l'operatore.
+                  </div>
+
+                  <button
+                    className="primary-button"
+                    onClick={() => openOddsAnalysis(item)}
+                  >
+                    <BrainCircuit size={17} />
+                    Analizza partita
+                    <ChevronRight size={17} />
                   </button>
                 </article>
               ))}
 
               {!oddsLoading && visibleOdds.length === 0 && (
-                <div className="empty">Nessuna quota disponibile per questo campionato.</div>
+                <div className="empty">
+                  Nessuna quota disponibile per questo campionato.
+                </div>
               )}
             </section>
           )}
@@ -666,12 +807,17 @@ function App() {
           </button>
 
           <div className="analysis-heading">
-            <span className="eyebrow"><BrainCircuit size={14} /> ANALISI COMPLETA</span>
+            <span className="eyebrow">
+              <BrainCircuit size={14} /> ANALISI COMPLETA
+            </span>
             <h1>{homeName} <em>vs</em> {awayName}</h1>
             <p>
               {selected?.league?.name || selectedOddsItem?.league || "Partita"}
               {selected?.fixture?.date || selectedOddsItem?.commence_time
-                ? ` · ${new Date(selected?.fixture?.date || selectedOddsItem?.commence_time).toLocaleString("it-IT")}`
+                ? ` · ${new Date(
+                    selected?.fixture?.date ||
+                    selectedOddsItem?.commence_time
+                  ).toLocaleString("it-IT")}`
                 : ""}
             </p>
           </div>
@@ -686,7 +832,10 @@ function App() {
           {analysisError && (
             <div className="error-box">
               <CircleAlert size={20} />
-              <div><b>Analisi non disponibile</b><p>{analysisError}</p></div>
+              <div>
+                <b>Analisi non disponibile</b>
+                <p>{analysisError}</p>
+              </div>
             </div>
           )}
 
@@ -695,19 +844,28 @@ function App() {
               <section className="analysis-card">
                 <div className="card-title">
                   <span>01</span>
-                  <div><h2>Pronostico del provider</h2><p>Indicazione fornita da API-Football</p></div>
+                  <div>
+                    <h2>Pronostico del provider</h2>
+                    <p>Indicazione del modello Highlightly</p>
+                  </div>
                 </div>
 
                 <div className="provider-advice">
                   <small>INDICAZIONE DEL PROVIDER</small>
-                  <strong>{analysis.predictions?.advice || "Pronostico testuale non disponibile."}</strong>
+                  <strong>{formatProviderAdvice(analysis)}</strong>
+                  {analysis.predictions?.description && (
+                    <p>{analysis.predictions.description}</p>
+                  )}
                 </div>
 
                 <div className="probability-grid">
                   {OUTCOMES.map(outcome => (
                     <div className="probability-card" key={outcome.key}>
                       <small>{outcome.label}</small>
-                      <b>{probabilities[outcome.probabilityKey] || "N/D"}</b>
+                      <b>
+                        {probabilities[outcome.probabilityKey] ?? "N/D"}
+                        {probabilities[outcome.probabilityKey] != null ? "%" : ""}
+                      </b>
                       <span>{outcome.name}</span>
                     </div>
                   ))}
@@ -721,78 +879,167 @@ function App() {
                   <section className="analysis-card">
                     <div className="card-title">
                       <span>07</span>
-                      <div><h2>Migliori quote disponibili</h2><p>Confronto tra gli operatori ricevuti da ODSS</p></div>
+                      <div>
+                        <h2>Confronto quote reali</h2>
+                        <p>Quote ricevute dal feed ODSS</p>
+                      </div>
                     </div>
 
                     <div className="best-odds-table">
                       <div className="table-head">
-                        <span>Esito</span><span>Probabilità provider</span><span>Quota migliore</span>
+                        <span>Esito</span>
+                        <span>Probabilità provider</span>
+                        <span>Quota migliore</span>
                       </div>
 
                       {analysisRows.map(row => (
                         <div className="best-odds-row" key={row.key}>
                           <b>{row.label} <small>{row.name}</small></b>
-                          <span>{row.probability || "N/D"}</span>
+                          <span>
+                            {row.probability != null
+                              ? `${row.probability}%`
+                              : "N/D"}
+                          </span>
                           <strong>
-                            {row.best ? `${row.best.odd.toFixed(2)} · ${row.best.bookmaker.toUpperCase()}` : "N/D"}
+                            {row.best
+                              ? `${row.best.odd.toFixed(2)} · ${bookmakerName(row.best.bookmaker)}`
+                              : "N/D"}
                           </strong>
+                          {row.best && <OddsSource entry={row.best} />}
                         </div>
                       ))}
                     </div>
 
                     <p className="small-note">
-                      Le quote possono cambiare. Verifica sempre il prezzo direttamente
-                      sul sito dell'operatore.
+                      Le quote sospese o non aggiornate non vengono usate
+                      per individuare la quota migliore.
                     </p>
                   </section>
 
                   <section className="analysis-card">
                     <div className="card-title">
                       <span>08</span>
-                      <div><h2>Valutazione delle quote</h2><p>Confronto con la previsione del provider</p></div>
+                      <div>
+                        <h2>Quote dei bookmaker</h2>
+                        <p>Dettaglio delle fonti disponibili</p>
+                      </div>
                     </div>
 
                     {analysisRows.map(row => (
                       <div className="value-row" key={row.key}>
                         <div className="value-row-heading">
                           <b>{row.label} · {row.name}</b>
-                          <span>{row.probability || "Probabilità N/D"}</span>
+                          <span>
+                            {row.probability != null
+                              ? `${row.probability}%`
+                              : "Probabilità N/D"}
+                          </span>
                         </div>
+
+                        {row.bookmakers.length ? (
+                          row.bookmakers.map((entry, index) => (
+                            <div
+                              className="value-row-detail"
+                              key={`${row.key}-${entry.bookmaker}-${index}`}
+                            >
+                              <span>
+                                {bookmakerName(entry.bookmaker)}
+                                {entry.derivedFrom
+                                  ? ` (derivata da ${entry.derivedFrom})`
+                                  : ""}
+                              </span>
+                              <strong>
+                                {entry.suspended
+                                  ? "SOSPESA"
+                                  : entry.odd.toFixed(2)}
+                                {entry.stale ? " · NON AGGIORNATA" : ""}
+                              </strong>
+                            </div>
+                          ))
+                        ) : (
+                          <p className="small-note">
+                            Nessuna quota disponibile.
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </section>
+
+                  <section className="analysis-card">
+                    <div className="card-title">
+                      <span>09</span>
+                      <div>
+                        <h2>Valutazione delle quote</h2>
+                        <p>Confronto con la previsione del provider</p>
+                      </div>
+                    </div>
+
+                    {analysisRows.map(row => (
+                      <div className="value-row" key={row.key}>
+                        <div className="value-row-heading">
+                          <b>{row.label} · {row.name}</b>
+                          <span>
+                            {row.probability != null
+                              ? `${row.probability}%`
+                              : "Probabilità N/D"}
+                          </span>
+                        </div>
+
                         {row.best ? (
                           <div className="value-row-detail">
-                            <span>Quota {row.best.odd.toFixed(2)} ({row.best.bookmaker.toUpperCase()})</span>
-                            <strong className={row.value > 0 ? "positive" : "neutral"}>
+                            <span>
+                              Quota {row.best.odd.toFixed(2)}
+                              {" "}({bookmakerName(row.best.bookmaker)})
+                            </span>
+                            <strong
+                              className={row.value > 0 ? "positive" : "neutral"}
+                            >
                               {row.value > 0 ? "+" : ""}{row.value}%
                             </strong>
                           </div>
-                        ) : <p className="small-note">Nessuna quota disponibile.</p>}
+                        ) : (
+                          <p className="small-note">
+                            Nessuna quota aggiornata disponibile.
+                          </p>
+                        )}
                       </div>
                     ))}
 
                     <p className="small-note">
-                      Valore teorico basato sulle probabilità del provider, non garanzia di profitto.
+                      Il valore teorico è calcolato sulle probabilità del
+                      provider. Non rappresenta una garanzia di profitto.
                     </p>
                   </section>
 
                   <section className="recommendation-card">
                     <div className="card-title">
-                      <span>09</span>
-                      <div><h2>Indicazione statistica</h2><p>Valutazione automatica dei dati disponibili</p></div>
+                      <span>10</span>
+                      <div>
+                        <h2>Indicazione statistica</h2>
+                        <p>Valutazione automatica dei dati disponibili</p>
+                      </div>
                     </div>
 
                     {recommendation ? (
                       <>
                         <div className="recommendation-pick">
                           <small>VALORE TEORICO POSITIVO</small>
-                          <strong>{recommendation.label} · {recommendation.name}</strong>
+                          <strong>
+                            {recommendation.label} · {recommendation.name}
+                          </strong>
                           <div>
-                            <span>Quota {recommendation.best.odd.toFixed(2)}</span>
-                            <span>{recommendation.best.bookmaker.toUpperCase()}</span>
+                            <span>
+                              Quota {recommendation.best.odd.toFixed(2)}
+                            </span>
+                            <span>
+                              {bookmakerName(recommendation.best.bookmaker)}
+                            </span>
                           </div>
                         </div>
                         <p>
-                          La selezione presenta un valore matematico teorico positivo
-                          rispetto alla previsione del provider. Non è una garanzia di vincita.
+                          La selezione presenta un valore matematico teorico
+                          positivo rispetto alla previsione del provider.
+                          Non è una garanzia di vincita.
                         </p>
                       </>
                     ) : (
@@ -812,7 +1059,10 @@ function App() {
                 <section className="analysis-card">
                   <div className="card-title">
                     <span>02</span>
-                    <div><h2>Modello statistico</h2><p>Non disponibile per questa partita</p></div>
+                    <div>
+                      <h2>Modello statistico</h2>
+                      <p>Non disponibile per questa partita</p>
+                    </div>
                   </div>
                   <p className="small-note">
                     Il server non ha restituito una stima statistica.
@@ -830,7 +1080,9 @@ function App() {
 
       <footer>
         <b>G-stars bet</b>
-        <span>Analisi statistiche, non certezze. Gioca responsabilmente.</span>
+        <span>
+          Analisi statistiche, non certezze. Gioca responsabilmente.
+        </span>
       </footer>
     </div>
   );

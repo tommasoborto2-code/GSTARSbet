@@ -13,22 +13,34 @@ app.use(cors());
 app.use(express.json());
 
 const PORT = process.env.PORT || 3001;
-const API_BASE = "https://v3.football.api-sports.io";
-
-const LEAGUES = new Set([39, 140, 135, 78, 61]);
+const API_BASE = "https://soccer.highlightly.net";
 
 const ALLOWED_LEAGUE_NAMES = new Set([
-  "Premier League", "La Liga", "Serie A",
-  "Bundesliga", "Ligue 1"
+  "Premier League",
+  "La Liga",
+  "Serie A",
+  "Bundesliga",
+  "Ligue 1"
+]);
+
+const LIVE_STATES = new Set([
+  "First half",
+  "Half time",
+  "Second half",
+  "Extra time",
+  "Break time",
+  "Penalties",
+  "In progress"
 ]);
 
 const cache = new Map();
 
-async function footballGet(path, params = {}) {
-  const key = process.env.API_FOOTBALL_KEY;
+// HIGHLIGHTLY
+async function highlightlyGet(path, params = {}) {
+  const key = process.env.HIGHLIGHTLY_API_KEY;
 
-  if (!key || key === "INCOLLA_LA_TUA_CHIAVE_QUI") {
-    const err = new Error("API_FOOTBALL_KEY non configurata.");
+  if (!key) {
+    const err = new Error("HIGHLIGHTLY_API_KEY non configurata su Render.");
     err.status = 503;
     throw err;
   }
@@ -42,20 +54,30 @@ async function footballGet(path, params = {}) {
   }
 
   const response = await fetch(url, {
-    headers: { "x-apisports-key": key }
+    headers: {
+      "x-rapidapi-key": key
+    }
   });
 
-  const data = await response.json();
+  const text = await response.text();
+  let data;
 
-  if (!response.ok || (data.errors && Object.keys(data.errors).length)) {
-    const err = new Error(JSON.stringify(data.errors || data));
-    err.status = response.status || 502;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = { message: text };
+  }
+
+  if (!response.ok) {
+    const err = new Error(JSON.stringify(data));
+    err.status = response.status;
     throw err;
   }
 
   return data;
 }
 
+// CACHE
 async function cached(key, ttlMs, loader) {
   const item = cache.get(key);
 
@@ -65,7 +87,18 @@ async function cached(key, ttlMs, loader) {
 
   const value = await loader();
   cache.set(key, { time: Date.now(), value });
+
   return value;
+}
+
+// UTILS
+function todayRome() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Rome",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(new Date());
 }
 
 function normalizeTeamName(value = "") {
@@ -99,8 +132,8 @@ function findMatchingFixture(fixtures, home, away) {
   let bestScore = 0;
 
   for (const fixture of fixtures) {
-    const h = teamSimilarity(fixture.teams?.home?.name, home);
-    const a = teamSimilarity(fixture.teams?.away?.name, away);
+    const h = teamSimilarity(fixture.homeTeam?.name, home);
+    const a = teamSimilarity(fixture.awayTeam?.name, away);
     const score = (h + a) / 2;
 
     if (h >= 0.65 && a >= 0.65 && score > bestScore) {
@@ -112,12 +145,86 @@ function findMatchingFixture(fixtures, home, away) {
   return best;
 }
 
-// Distribuzione di Poisson.
+function parseScore(score) {
+  const match = String(score || "").match(/(\d+)\s*-\s*(\d+)/);
+
+  if (!match) return { home: null, away: null };
+
+  return {
+    home: Number(match[1]),
+    away: Number(match[2])
+  };
+}
+
+// CONVERSIONE HIGHLIGHTLY -> FORMATO FRONTEND
+function convertFixture(match) {
+  const score = parseScore(match.state?.score?.current);
+
+  const state = match.state?.description || "Unknown";
+
+  let short = "NS";
+
+  if (LIVE_STATES.has(state)) short = "LIVE";
+  else if (state.startsWith("Finished")) short = "FT";
+  else if (state === "Postponed") short = "PST";
+  else if (state === "Cancelled") short = "CANC";
+  else if (state === "Suspended") short = "SUSP";
+
+  return {
+    fixture: {
+      id: Number(match.id),
+      date: match.date,
+      timestamp: Math.floor(new Date(match.date).getTime() / 1000),
+      status: {
+        short,
+        long: state,
+        elapsed: match.state?.clock ?? null
+      },
+      venue: {
+        name: match.venue?.name || null
+      }
+    },
+    league: {
+      id: match.league?.id,
+      name: match.league?.name,
+      season: match.league?.season,
+      logo: match.league?.logo
+    },
+    teams: {
+      home: {
+        id: match.homeTeam?.id,
+        name: match.homeTeam?.name,
+        logo: match.homeTeam?.logo,
+        winner: score.home !== null && score.away !== null
+          ? score.home > score.away
+          : null
+      },
+      away: {
+        id: match.awayTeam?.id,
+        name: match.awayTeam?.name,
+        logo: match.awayTeam?.logo,
+        winner: score.home !== null && score.away !== null
+          ? score.away > score.home
+          : null
+      }
+    },
+    goals: {
+      home: score.home,
+      away: score.away
+    },
+    highlightlyState: state
+  };
+}
+
+// POISSON
 function poisson(lambda, goals) {
   if (!Number.isFinite(lambda) || lambda < 0) return 0;
 
   let factorial = 1;
-  for (let i = 2; i <= goals; i++) factorial *= i;
+
+  for (let i = 2; i <= goals; i++) {
+    factorial *= i;
+  }
 
   return Math.exp(-lambda) * Math.pow(lambda, goals) / factorial;
 }
@@ -126,7 +233,7 @@ function calculateModel(homeMatches, awayMatches) {
   if (homeMatches.length < 3 || awayMatches.length < 3) {
     return {
       available: false,
-      reason: "Servono almeno 3 partite recenti per ciascuna squadra.",
+      reason: "Servono almeno 3 partite recenti per squadra.",
       sample: {
         home: homeMatches.length,
         away: awayMatches.length
@@ -147,7 +254,6 @@ function calculateModel(homeMatches, awayMatches) {
   const home = averages(homeMatches);
   const away = averages(awayMatches);
 
-  // Stima dei gol attesi: medie offensive e difensive.
   const lambdaHome = Math.min(
     4.5,
     Math.max(0.2, ((home.scored + away.conceded) / 2) * 1.08)
@@ -158,7 +264,6 @@ function calculateModel(homeMatches, awayMatches) {
     Math.max(0.2, (away.scored + home.conceded) / 2)
   );
 
-  const scores = [];
   let homeWin = 0;
   let draw = 0;
   let awayWin = 0;
@@ -167,9 +272,13 @@ function calculateModel(homeMatches, awayMatches) {
   let over35 = 0;
   let totalProbability = 0;
 
+  const scores = [];
+
   for (let h = 0; h <= 8; h++) {
     for (let a = 0; a <= 8; a++) {
-      const probability = poisson(lambdaHome, h) * poisson(lambdaAway, a);
+      const probability =
+        poisson(lambdaHome, h) * poisson(lambdaAway, a);
+
       totalProbability += probability;
 
       if (h > a) homeWin += probability;
@@ -187,9 +296,9 @@ function calculateModel(homeMatches, awayMatches) {
     }
   }
 
-  // Normalizzazione per compensare i punteggi oltre 8 gol esclusi.
   const normalize = value => value / totalProbability;
-  const percent = value => Number((normalize(value) * 100).toFixed(1));
+  const percent = value =>
+    Number((normalize(value) * 100).toFixed(1));
 
   scores.sort((a, b) => b.probability - a.probability);
 
@@ -219,7 +328,9 @@ function calculateModel(homeMatches, awayMatches) {
     },
     topScores: scores.slice(0, 5).map(item => ({
       score: item.score,
-      probability: Number((normalize(item.probability) * 100).toFixed(2))
+      probability: Number(
+        (normalize(item.probability) * 100).toFixed(2)
+      )
     })),
     sample: {
       home: homeMatches.length,
@@ -228,90 +339,135 @@ function calculateModel(homeMatches, awayMatches) {
   };
 }
 
-async function getTeamRecentMatches(teamId, season) {
-  return cached(`recent-${teamId}-${season}`, 10 * 60 * 1000, async () => {
-    const data = await footballGet("/fixtures", {
-      team: teamId,
-      last: 5,
-      season
+// ULTIME CINQUE PARTITE HIGHLIGHTLY
+async function getTeamRecentMatches(teamId) {
+  return cached(`recent-${teamId}`, 10 * 60 * 1000, async () => {
+    const data = await highlightlyGet("/last-five-games", {
+      teamId
     });
 
-    return (data.response || [])
-      .filter(match =>
-        ["FT", "AET", "PEN"].includes(match.fixture?.status?.short) &&
-        match.goals?.home !== null &&
-        match.goals?.away !== null
-      )
-      .map(match => {
-        const isHome = match.teams.home.id === teamId;
+    const matches = Array.isArray(data) ? data : data.data || [];
 
-        return {
-          scored: Number(isHome ? match.goals.home : match.goals.away),
-          conceded: Number(isHome ? match.goals.away : match.goals.home)
-        };
-      });
+    return matches.map(match => {
+      const score = parseScore(match.state?.score?.current);
+      const isHome = Number(match.homeTeam?.id) === Number(teamId);
+
+      if (score.home === null || score.away === null) return null;
+
+      return {
+        scored: isHome ? score.home : score.away,
+        conceded: isHome ? score.away : score.home
+      };
+    }).filter(Boolean);
   });
 }
 
 async function buildStatisticalAnalysis(fixture) {
-  const homeId = fixture.teams?.home?.id;
-  const awayId = fixture.teams?.away?.id;
-  const season = fixture.league?.season || new Date().getFullYear();
+  const homeId = fixture.homeTeam?.id;
+  const awayId = fixture.awayTeam?.id;
 
   if (!homeId || !awayId) return null;
 
   const [homeMatches, awayMatches] = await Promise.all([
-    getTeamRecentMatches(homeId, season),
-    getTeamRecentMatches(awayId, season)
+    getTeamRecentMatches(homeId),
+    getTeamRecentMatches(awayId)
   ]);
 
   return calculateModel(homeMatches, awayMatches);
 }
 
+// DETTAGLI E PRONOSTICI
+async function getMatchDetails(matchId) {
+  const data = await highlightlyGet(`/matches/${matchId}`);
+
+  if (Array.isArray(data)) return data[0] || null;
+  if (Array.isArray(data.data)) return data.data[0] || null;
+
+  return data;
+}
+
+function convertPrediction(details) {
+  const prediction =
+    details?.predictions?.prematch?.[0] ||
+    details?.predictions?.live?.[0];
+
+  if (!prediction?.probabilities) return null;
+
+  const probabilities = prediction.probabilities;
+
+  const home = parseFloat(probabilities.home);
+  const draw = parseFloat(probabilities.draw);
+  const away = parseFloat(probabilities.away);
+
+  return {
+    predictions: {
+      winner: {
+        name: prediction.description || "Pronostico Highlightly"
+      },
+      advice: prediction.description || "",
+      percent: {
+        home: Number.isFinite(home) ? `${home}%` : "N/A",
+        draw: Number.isFinite(draw) ? `${draw}%` : "N/A",
+        away: Number.isFinite(away) ? `${away}%` : "N/A"
+      }
+    },
+    source: "Highlightly"
+  };
+}
+
+// HEALTH
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "G-stars bet",
-    apiKeyConfigured: Boolean(process.env.API_FOOTBALL_KEY),
+    highlightlyKeyConfigured: Boolean(process.env.HIGHLIGHTLY_API_KEY),
     oddsKeyConfigured: Boolean(process.env.ODSS_API_KEY)
   });
 });
 
+// PARTITE LIVE E DI OGGI
 app.get("/api/fixtures", async (req, res) => {
   try {
     const mode = req.query.mode === "today" ? "today" : "live";
 
-    const fixtures = await cached(
+    const matches = await cached(
       `fixtures-${mode}`,
-      mode === "live" ? 45000 : 5 * 60 * 1000,
+      60 * 1000,
       async () => {
-        const params = mode === "live"
-          ? { live: "all", timezone: "Europe/Rome" }
-          : {
-              date: new Intl.DateTimeFormat("en-CA", {
-                timeZone: "Europe/Rome",
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit"
-              }).format(new Date()),
-              timezone: "Europe/Rome"
-            };
+        const data = await highlightlyGet("/matches", {
+          date: todayRome(),
+          timezone: "Europe/Rome",
+          limit: 100
+        });
 
-        const data = await footballGet("/fixtures", params);
+        const allMatches = data.data || [];
 
-        return (data.response || []).filter(item =>
-          LEAGUES.has(item.league?.id)
-        );
+        return allMatches
+          .filter(match =>
+            ALLOWED_LEAGUE_NAMES.has(match.league?.name)
+          )
+          .filter(match =>
+            mode === "live"
+              ? LIVE_STATES.has(match.state?.description)
+              : true
+          )
+          .map(convertFixture);
       }
     );
 
-    res.json({ mode, results: fixtures.length, fixtures });
+    res.json({
+      mode,
+      results: matches.length,
+      fixtures: matches
+    });
   } catch (error) {
-    res.status(error.status || 500).json({ error: error.message });
+    res.status(error.status || 500).json({
+      error: error.message
+    });
   }
 });
 
-// Ricerca partita dalle quote.
+// RICERCA PARTITA PER ANALISI
 app.get("/api/analysis/search", async (req, res) => {
   try {
     const { home, away, date } = req.query;
@@ -323,25 +479,28 @@ app.get("/api/analysis/search", async (req, res) => {
     }
 
     const result = await cached(
-      `odds-analysis-${normalizeTeamName(home)}-${normalizeTeamName(away)}-${date}`,
+      `analysis-${normalizeTeamName(home)}-${normalizeTeamName(away)}-${date}`,
       5 * 60 * 1000,
       async () => {
-        const data = await footballGet("/fixtures", {
+        const data = await highlightlyGet("/matches", {
           date,
-          timezone: "Europe/Rome"
+          timezone: "Europe/Rome",
+          limit: 100
         });
 
-        const fixture = findMatchingFixture(data.response || [], home, away);
+        const matches = data.data || [];
+        const fixture = findMatchingFixture(matches, home, away);
+
         if (!fixture) return null;
 
-        const [predictionData, model] = await Promise.all([
-          footballGet("/predictions", { fixture: fixture.fixture.id }),
+        const [details, model] = await Promise.all([
+          getMatchDetails(fixture.id),
           buildStatisticalAnalysis(fixture)
         ]);
 
         return {
-          fixture,
-          analysis: predictionData.response?.[0] || null,
+          fixture: convertFixture(fixture),
+          analysis: convertPrediction(details),
           statisticalModel: model
         };
       }
@@ -349,45 +508,48 @@ app.get("/api/analysis/search", async (req, res) => {
 
     if (!result) {
       return res.status(404).json({
-        error: `Partita non trovata su API-Football per il ${date}.`
+        error: `Partita non trovata su Highlightly per il ${date}.`
       });
     }
 
     res.json(result);
   } catch (error) {
-    res.status(error.status || 500).json({ error: error.message });
+    res.status(error.status || 500).json({
+      error: error.message
+    });
   }
 });
 
-// Analisi partita.
+// ANALISI PARTITA
 app.get("/api/analysis/:fixtureId", async (req, res) => {
   try {
     const fixtureId = Number(req.params.fixtureId);
 
     if (!Number.isInteger(fixtureId) || fixtureId <= 0) {
-      return res.status(400).json({ error: "ID partita non valido." });
+      return res.status(400).json({
+        error: "ID partita non valido."
+      });
     }
 
-    const result = await cached(`analysis-${fixtureId}`, 5 * 60 * 1000, async () => {
-      const fixtureData = await footballGet("/fixtures", {
-        id: fixtureId,
-        timezone: "Europe/Rome"
-      });
+    const result = await cached(
+      `analysis-${fixtureId}`,
+      5 * 60 * 1000,
+      async () => {
+        const details = await getMatchDetails(fixtureId);
 
-      const fixture = fixtureData.response?.[0];
-      if (!fixture) return null;
+        if (!details) return null;
 
-      const [predictionData, model] = await Promise.all([
-        footballGet("/predictions", { fixture: fixtureId }),
-        buildStatisticalAnalysis(fixture)
-      ]);
+        const [model] = await Promise.all([
+          buildStatisticalAnalysis(details)
+        ]);
 
-      return {
-        fixture,
-        analysis: predictionData.response?.[0] || null,
-        statisticalModel: model
-      };
-    });
+        return {
+          fixture: convertFixture(details),
+          analysis: convertPrediction(details),
+          statisticalModel: model
+        };
+      }
+    );
 
     if (!result) {
       return res.status(404).json({
@@ -397,65 +559,79 @@ app.get("/api/analysis/:fixtureId", async (req, res) => {
 
     res.json(result);
   } catch (error) {
-    res.status(error.status || 500).json({ error: error.message });
+    res.status(error.status || 500).json({
+      error: error.message
+    });
   }
 });
 
-// Ultime cinque partite.
+// ULTIME CINQUE PARTITE
 app.get("/api/teams/:teamId/last-five", async (req, res) => {
   try {
     const teamId = Number(req.params.teamId);
 
     if (!Number.isInteger(teamId) || teamId <= 0) {
-      return res.status(400).json({ error: "ID squadra non valido." });
+      return res.status(400).json({
+        error: "ID squadra non valido."
+      });
     }
 
-    const matches = await cached(`last-five-${teamId}`, 10 * 60 * 1000, async () => {
-      const season = new Date().getFullYear();
-      const data = await footballGet("/fixtures", {
-        team: teamId,
-        last: 5,
-        season
-      });
-
-      return (data.response || [])
-        .filter(match =>
-          ["FT", "AET", "PEN"].includes(match.fixture?.status?.short)
-        )
-        .map(match => {
-          const isHome = match.teams.home.id === teamId;
-          const scored = isHome ? match.goals.home : match.goals.away;
-          const conceded = isHome ? match.goals.away : match.goals.home;
-
-          return {
-            date: match.fixture.date,
-            opponent: isHome ? match.teams.away.name : match.teams.home.name,
-            score: `${scored}-${conceded}`,
-            result: scored > conceded ? "V" : scored < conceded ? "S" : "P"
-          };
-        });
+    const data = await highlightlyGet("/last-five-games", {
+      teamId
     });
+
+    const matches = (Array.isArray(data) ? data : data.data || [])
+      .map(match => {
+        const score = parseScore(match.state?.score?.current);
+        const isHome = Number(match.homeTeam?.id) === teamId;
+
+        if (score.home === null || score.away === null) return null;
+
+        const scored = isHome ? score.home : score.away;
+        const conceded = isHome ? score.away : score.home;
+
+        return {
+          date: match.date,
+          opponent: isHome
+            ? match.awayTeam?.name
+            : match.homeTeam?.name,
+          score: `${scored}-${conceded}`,
+          result: scored > conceded ? "V" : scored < conceded ? "S" : "P"
+        };
+      })
+      .filter(Boolean);
 
     res.json({ teamId, matches });
   } catch (error) {
-    res.status(error.status || 500).json({ error: error.message });
+    res.status(error.status || 500).json({
+      error: error.message
+    });
   }
 });
 
-// Bookmaker disponibili.
+// BOOKMAKER ODSS
 app.get("/api/bookmakers", async (_req, res) => {
   try {
     const key = process.env.ODSS_API_KEY;
+
     if (!key) {
-      return res.status(503).json({ error: "ODSS_API_KEY non configurata." });
+      return res.status(503).json({
+        error: "ODSS_API_KEY non configurata."
+      });
     }
 
-    const response = await fetch("https://odss-api.com/api/v1/bookmakers", {
-      headers: { "x-api-key": key }
-    });
+    const response = await fetch(
+      "https://odss-api.com/api/v1/bookmakers",
+      {
+        headers: { "x-api-key": key }
+      }
+    );
 
     const data = await response.json();
-    if (!response.ok) return res.status(response.status).json({ error: data });
+
+    if (!response.ok) {
+      return res.status(response.status).json({ error: data });
+    }
 
     res.json(data);
   } catch (error) {
@@ -463,37 +639,47 @@ app.get("/api/bookmakers", async (_req, res) => {
   }
 });
 
-// Quote prematch 1X2.
+// QUOTE SISAL E SNAI
 app.get("/api/odds", async (_req, res) => {
   try {
     const key = process.env.ODSS_API_KEY;
+
     if (!key) {
-      return res.status(503).json({ error: "ODSS_API_KEY non configurata." });
+      return res.status(503).json({
+        error: "ODSS_API_KEY non configurata."
+      });
     }
 
-    const oddsData = await cached("odds-prematch-1x2", 60 * 1000, async () => {
-      const params = new URLSearchParams({
-        sport: "calcio",
-        market: "1x2",
-        bookmakers: "sisal,snai",
-        state: "prematch",
-        limit: "1000"
-      });
+    const oddsData = await cached(
+      "odds-prematch-1x2",
+      60 * 1000,
+      async () => {
+        const params = new URLSearchParams({
+          sport: "calcio",
+          market: "1x2",
+          bookmakers: "sisal,snai",
+          state: "prematch",
+          limit: "1000"
+        });
 
-      const response = await fetch(
-        `https://odss-api.com/api/v1/odds?${params}`,
-        { headers: { "x-api-key": key } }
-      );
+        const response = await fetch(
+          `https://odss-api.com/api/v1/odds?${params}`,
+          {
+            headers: { "x-api-key": key }
+          }
+        );
 
-      const data = await response.json();
-      if (!response.ok) {
-        const err = new Error(JSON.stringify(data));
-        err.status = response.status;
-        throw err;
+        const data = await response.json();
+
+        if (!response.ok) {
+          const err = new Error(JSON.stringify(data));
+          err.status = response.status;
+          throw err;
+        }
+
+        return data;
       }
-
-      return data;
-    });
+    );
 
     const filteredOdds = (oddsData.odds || []).filter(item =>
       item.period === "full_time" &&
@@ -506,19 +692,23 @@ app.get("/api/odds", async (_req, res) => {
       odds: filteredOdds
     });
   } catch (error) {
-    res.status(error.status || 500).json({ error: error.message });
+    res.status(error.status || 500).json({
+      error: error.message
+    });
   }
 });
 
-// Frontend React.
+// FRONTEND REACT
 const frontendPath = resolve(__dirname, "../dist");
+
 app.use(express.static(frontendPath));
 
 app.get("*", (req, res, next) => {
   if (req.path.startsWith("/api/")) return next();
+
   res.sendFile(resolve(frontendPath, "index.html"));
 });
 
 app.listen(PORT, () => {
-  console.log(`G-stars bet backend attivo sulla porta ${PORT}`);
+  console.log(`G-stars bet attivo sulla porta ${PORT}`);
 });

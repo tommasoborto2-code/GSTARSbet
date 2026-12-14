@@ -1,3 +1,4 @@
+
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
@@ -17,11 +18,8 @@ const API_BASE = "https://v3.football.api-sports.io";
 const LEAGUES = new Set([39, 140, 135, 78, 61]);
 
 const ALLOWED_LEAGUE_NAMES = new Set([
-  "Premier League",
-  "La Liga",
-  "Serie A",
-  "Bundesliga",
-  "Ligue 1"
+  "Premier League", "La Liga", "Serie A",
+  "Bundesliga", "Ligue 1"
 ]);
 
 const cache = new Map();
@@ -30,9 +28,7 @@ async function footballGet(path, params = {}) {
   const key = process.env.API_FOOTBALL_KEY;
 
   if (!key || key === "INCOLLA_LA_TUA_CHIAVE_QUI") {
-    const err = new Error(
-      "API_FOOTBALL_KEY non configurata nel file .env."
-    );
+    const err = new Error("API_FOOTBALL_KEY non configurata.");
     err.status = 503;
     throw err;
   }
@@ -46,20 +42,13 @@ async function footballGet(path, params = {}) {
   }
 
   const response = await fetch(url, {
-    method: "GET",
-    headers: {
-      "x-apisports-key": key
-    }
+    headers: { "x-apisports-key": key }
   });
 
   const data = await response.json();
 
   if (!response.ok || (data.errors && Object.keys(data.errors).length)) {
-    const message = data.errors
-      ? JSON.stringify(data.errors)
-      : `Errore API-Football (${response.status})`;
-
-    const err = new Error(message);
+    const err = new Error(JSON.stringify(data.errors || data));
     err.status = response.status || 502;
     throw err;
   }
@@ -75,12 +64,7 @@ async function cached(key, ttlMs, loader) {
   }
 
   const value = await loader();
-
-  cache.set(key, {
-    time: Date.now(),
-    value
-  });
-
+  cache.set(key, { time: Date.now(), value });
   return value;
 }
 
@@ -107,25 +91,7 @@ function teamSimilarity(first, second) {
   if (a === b) return 1;
   if (a.includes(b) || b.includes(a)) return 0.9;
 
-  const tokensA = String(first)
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-
-  const tokensB = String(second)
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-
-  const matches = tokensA.filter(token =>
-    tokensB.some(other =>
-      token === other ||
-      (token.length >= 4 && other.length >= 4 &&
-        (token.includes(other) || other.includes(token)))
-    )
-  );
-
-  return matches.length / Math.max(tokensA.length, tokensB.length);
+  return 0;
 }
 
 function findMatchingFixture(fixtures, home, away) {
@@ -133,29 +99,173 @@ function findMatchingFixture(fixtures, home, away) {
   let bestScore = 0;
 
   for (const fixture of fixtures) {
-    const homeScore = teamSimilarity(
-      fixture.teams?.home?.name,
-      home
-    );
+    const h = teamSimilarity(fixture.teams?.home?.name, home);
+    const a = teamSimilarity(fixture.teams?.away?.name, away);
+    const score = (h + a) / 2;
 
-    const awayScore = teamSimilarity(
-      fixture.teams?.away?.name,
-      away
-    );
-
-    const score = (homeScore + awayScore) / 2;
-
-    if (
-      homeScore >= 0.65 &&
-      awayScore >= 0.65 &&
-      score > bestScore
-    ) {
+    if (h >= 0.65 && a >= 0.65 && score > bestScore) {
       best = fixture;
       bestScore = score;
     }
   }
 
   return best;
+}
+
+// Distribuzione di Poisson.
+function poisson(lambda, goals) {
+  if (!Number.isFinite(lambda) || lambda < 0) return 0;
+
+  let factorial = 1;
+  for (let i = 2; i <= goals; i++) factorial *= i;
+
+  return Math.exp(-lambda) * Math.pow(lambda, goals) / factorial;
+}
+
+function calculateModel(homeMatches, awayMatches) {
+  if (homeMatches.length < 3 || awayMatches.length < 3) {
+    return {
+      available: false,
+      reason: "Servono almeno 3 partite recenti per ciascuna squadra.",
+      sample: {
+        home: homeMatches.length,
+        away: awayMatches.length
+      }
+    };
+  }
+
+  function averages(matches) {
+    const scored = matches.reduce((sum, m) => sum + m.scored, 0);
+    const conceded = matches.reduce((sum, m) => sum + m.conceded, 0);
+
+    return {
+      scored: scored / matches.length,
+      conceded: conceded / matches.length
+    };
+  }
+
+  const home = averages(homeMatches);
+  const away = averages(awayMatches);
+
+  // Stima dei gol attesi: medie offensive e difensive.
+  const lambdaHome = Math.min(
+    4.5,
+    Math.max(0.2, ((home.scored + away.conceded) / 2) * 1.08)
+  );
+
+  const lambdaAway = Math.min(
+    4.5,
+    Math.max(0.2, (away.scored + home.conceded) / 2)
+  );
+
+  const scores = [];
+  let homeWin = 0;
+  let draw = 0;
+  let awayWin = 0;
+  let over15 = 0;
+  let over25 = 0;
+  let over35 = 0;
+  let totalProbability = 0;
+
+  for (let h = 0; h <= 8; h++) {
+    for (let a = 0; a <= 8; a++) {
+      const probability = poisson(lambdaHome, h) * poisson(lambdaAway, a);
+      totalProbability += probability;
+
+      if (h > a) homeWin += probability;
+      else if (h === a) draw += probability;
+      else awayWin += probability;
+
+      if (h + a > 1) over15 += probability;
+      if (h + a > 2) over25 += probability;
+      if (h + a > 3) over35 += probability;
+
+      scores.push({
+        score: `${h}-${a}`,
+        probability
+      });
+    }
+  }
+
+  // Normalizzazione per compensare i punteggi oltre 8 gol esclusi.
+  const normalize = value => value / totalProbability;
+  const percent = value => Number((normalize(value) * 100).toFixed(1));
+
+  scores.sort((a, b) => b.probability - a.probability);
+
+  return {
+    available: true,
+    source: "Modello statistico Poisson",
+    goalsExpected: {
+      home: Number(lambdaHome.toFixed(2)),
+      away: Number(lambdaAway.toFixed(2)),
+      total: Number((lambdaHome + lambdaAway).toFixed(2))
+    },
+    outcomes: {
+      home: percent(homeWin),
+      draw: percent(draw),
+      away: percent(awayWin),
+      oneX: percent(homeWin + draw),
+      xTwo: percent(draw + awayWin),
+      twelve: percent(homeWin + awayWin)
+    },
+    goals: {
+      over15: percent(over15),
+      under15: Number((100 - percent(over15)).toFixed(1)),
+      over25: percent(over25),
+      under25: Number((100 - percent(over25)).toFixed(1)),
+      over35: percent(over35),
+      under35: Number((100 - percent(over35)).toFixed(1))
+    },
+    topScores: scores.slice(0, 5).map(item => ({
+      score: item.score,
+      probability: Number((normalize(item.probability) * 100).toFixed(2))
+    })),
+    sample: {
+      home: homeMatches.length,
+      away: awayMatches.length
+    }
+  };
+}
+
+async function getTeamRecentMatches(teamId, season) {
+  return cached(`recent-${teamId}-${season}`, 10 * 60 * 1000, async () => {
+    const data = await footballGet("/fixtures", {
+      team: teamId,
+      last: 5,
+      season
+    });
+
+    return (data.response || [])
+      .filter(match =>
+        ["FT", "AET", "PEN"].includes(match.fixture?.status?.short) &&
+        match.goals?.home !== null &&
+        match.goals?.away !== null
+      )
+      .map(match => {
+        const isHome = match.teams.home.id === teamId;
+
+        return {
+          scored: Number(isHome ? match.goals.home : match.goals.away),
+          conceded: Number(isHome ? match.goals.away : match.goals.home)
+        };
+      });
+  });
+}
+
+async function buildStatisticalAnalysis(fixture) {
+  const homeId = fixture.teams?.home?.id;
+  const awayId = fixture.teams?.away?.id;
+  const season = fixture.league?.season || new Date().getFullYear();
+
+  if (!homeId || !awayId) return null;
+
+  const [homeMatches, awayMatches] = await Promise.all([
+    getTeamRecentMatches(homeId, season),
+    getTeamRecentMatches(awayId, season)
+  ]);
+
+  return calculateModel(homeMatches, awayMatches);
 }
 
 app.get("/api/health", (_req, res) => {
@@ -175,28 +285,19 @@ app.get("/api/fixtures", async (req, res) => {
       `fixtures-${mode}`,
       mode === "live" ? 45000 : 5 * 60 * 1000,
       async () => {
-        if (mode === "live") {
-          const data = await footballGet("/fixtures", {
-            live: "all",
-            timezone: "Europe/Rome"
-          });
+        const params = mode === "live"
+          ? { live: "all", timezone: "Europe/Rome" }
+          : {
+              date: new Intl.DateTimeFormat("en-CA", {
+                timeZone: "Europe/Rome",
+                year: "numeric",
+                month: "2-digit",
+                day: "2-digit"
+              }).format(new Date()),
+              timezone: "Europe/Rome"
+            };
 
-          return (data.response || []).filter(item =>
-            LEAGUES.has(item.league?.id)
-          );
-        }
-
-        const date = new Intl.DateTimeFormat("en-CA", {
-          timeZone: "Europe/Rome",
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit"
-        }).format(new Date());
-
-        const data = await footballGet("/fixtures", {
-          date,
-          timezone: "Europe/Rome"
-        });
+        const data = await footballGet("/fixtures", params);
 
         return (data.response || []).filter(item =>
           LEAGUES.has(item.league?.id)
@@ -204,32 +305,20 @@ app.get("/api/fixtures", async (req, res) => {
       }
     );
 
-    res.json({
-      mode,
-      results: fixtures.length,
-      fixtures
-    });
-
+    res.json({ mode, results: fixtures.length, fixtures });
   } catch (error) {
-    res.status(error.status || 500).json({
-      error: error.message
-    });
+    res.status(error.status || 500).json({ error: error.message });
   }
 });
 
-// Ricerca la partita partendo dalle squadre presenti nelle quote.
+// Ricerca partita dalle quote.
 app.get("/api/analysis/search", async (req, res) => {
   try {
     const { home, away, date } = req.query;
 
-    if (
-      !home ||
-      !away ||
-      !date ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(date)
-    ) {
+    if (!home || !away || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return res.status(400).json({
-        error: "Nome delle due squadre e data valida sono obbligatori."
+        error: "Squadre e data valida sono obbligatorie."
       });
     }
 
@@ -242,21 +331,18 @@ app.get("/api/analysis/search", async (req, res) => {
           timezone: "Europe/Rome"
         });
 
-        const fixture = findMatchingFixture(
-          data.response || [],
-          home,
-          away
-        );
-
+        const fixture = findMatchingFixture(data.response || [], home, away);
         if (!fixture) return null;
 
-        const predictionData = await footballGet("/predictions", {
-          fixture: fixture.fixture.id
-        });
+        const [predictionData, model] = await Promise.all([
+          footballGet("/predictions", { fixture: fixture.fixture.id }),
+          buildStatisticalAnalysis(fixture)
+        ]);
 
         return {
           fixture,
-          analysis: predictionData.response?.[0] || null
+          analysis: predictionData.response?.[0] || null,
+          statisticalModel: model
         };
       }
     );
@@ -267,221 +353,147 @@ app.get("/api/analysis/search", async (req, res) => {
       });
     }
 
-    if (!result.analysis) {
-      return res.status(404).json({
-        error: "Partita trovata, ma previsione non disponibile."
-      });
-    }
-
     res.json(result);
-
   } catch (error) {
-    res.status(error.status || 500).json({
-      error: error.message
-    });
+    res.status(error.status || 500).json({ error: error.message });
   }
 });
 
-// Analisi di una partita già presente in API-Football.
+// Analisi partita.
 app.get("/api/analysis/:fixtureId", async (req, res) => {
   try {
     const fixtureId = Number(req.params.fixtureId);
 
     if (!Number.isInteger(fixtureId) || fixtureId <= 0) {
-      return res.status(400).json({
-        error: "ID partita non valido."
-      });
+      return res.status(400).json({ error: "ID partita non valido." });
     }
 
-    const result = await cached(
-      `analysis-${fixtureId}`,
-      5 * 60 * 1000,
-      async () => {
-        const data = await footballGet("/predictions", {
-          fixture: fixtureId
-        });
+    const result = await cached(`analysis-${fixtureId}`, 5 * 60 * 1000, async () => {
+      const fixtureData = await footballGet("/fixtures", {
+        id: fixtureId,
+        timezone: "Europe/Rome"
+      });
 
-        return data.response?.[0] || null;
-      }
-    );
+      const fixture = fixtureData.response?.[0];
+      if (!fixture) return null;
+
+      const [predictionData, model] = await Promise.all([
+        footballGet("/predictions", { fixture: fixtureId }),
+        buildStatisticalAnalysis(fixture)
+      ]);
+
+      return {
+        fixture,
+        analysis: predictionData.response?.[0] || null,
+        statisticalModel: model
+      };
+    });
 
     if (!result) {
       return res.status(404).json({
-        error: "Analisi non disponibile per questa partita."
+        error: "Partita non trovata."
       });
     }
 
-    res.json({
-      source: "API-Football predictions",
-      analysis: result
-    });
-
+    res.json(result);
   } catch (error) {
-    res.status(error.status || 500).json({
-      error: error.message
-    });
+    res.status(error.status || 500).json({ error: error.message });
   }
 });
 
-// Ultime cinque partite di una squadra.
+// Ultime cinque partite.
 app.get("/api/teams/:teamId/last-five", async (req, res) => {
   try {
     const teamId = Number(req.params.teamId);
 
     if (!Number.isInteger(teamId) || teamId <= 0) {
-      return res.status(400).json({
-        error: "ID squadra non valido."
-      });
+      return res.status(400).json({ error: "ID squadra non valido." });
     }
 
-    const matches = await cached(
-      `last-five-${teamId}`,
-      10 * 60 * 1000,
-      async () => {
-        const now = new Date();
-        const to = now.toISOString().slice(0, 10);
+    const matches = await cached(`last-five-${teamId}`, 10 * 60 * 1000, async () => {
+      const season = new Date().getFullYear();
+      const data = await footballGet("/fixtures", {
+        team: teamId,
+        last: 5,
+        season
+      });
 
-        const startDate = new Date();
-        startDate.setDate(startDate.getDate() - 60);
-        const from = startDate.toISOString().slice(0, 10);
+      return (data.response || [])
+        .filter(match =>
+          ["FT", "AET", "PEN"].includes(match.fixture?.status?.short)
+        )
+        .map(match => {
+          const isHome = match.teams.home.id === teamId;
+          const scored = isHome ? match.goals.home : match.goals.away;
+          const conceded = isHome ? match.goals.away : match.goals.home;
 
-        const data = await footballGet("/fixtures", {
-          team: teamId,
-          season: now.getFullYear(),
-          from,
-          to,
-          timezone: "Europe/Rome"
+          return {
+            date: match.fixture.date,
+            opponent: isHome ? match.teams.away.name : match.teams.home.name,
+            score: `${scored}-${conceded}`,
+            result: scored > conceded ? "V" : scored < conceded ? "S" : "P"
+          };
         });
-
-        return (data.response || [])
-          .filter(match =>
-            ["FT", "AET", "PEN"].includes(match.fixture?.status?.short)
-          )
-          .sort((a, b) =>
-            new Date(b.fixture.date) - new Date(a.fixture.date)
-          )
-          .slice(0, 5)
-          .reverse()
-          .map(match => {
-            const isHome = match.teams.home.id === teamId;
-
-            const scored = isHome
-              ? match.goals.home
-              : match.goals.away;
-
-            const conceded = isHome
-              ? match.goals.away
-              : match.goals.home;
-
-            let result = "P";
-
-            if (scored > conceded) result = "V";
-            if (scored < conceded) result = "S";
-
-            return {
-              date: match.fixture.date,
-              opponent: isHome
-                ? match.teams.away.name
-                : match.teams.home.name,
-              score: `${scored}-${conceded}`,
-              result
-            };
-          });
-      }
-    );
-
-    res.json({
-      teamId,
-      matches
     });
 
+    res.json({ teamId, matches });
   } catch (error) {
-    res.status(error.status || 500).json({
-      error: error.message
-    });
+    res.status(error.status || 500).json({ error: error.message });
   }
 });
 
-// Elenco bookmaker disponibili.
+// Bookmaker disponibili.
 app.get("/api/bookmakers", async (_req, res) => {
   try {
     const key = process.env.ODSS_API_KEY;
-
     if (!key) {
-      return res.status(503).json({
-        error: "Chiave ODSS_API_KEY non configurata."
-      });
+      return res.status(503).json({ error: "ODSS_API_KEY non configurata." });
     }
 
-    const response = await fetch(
-      "https://odss-api.com/api/v1/bookmakers",
-      {
-        headers: {
-          "x-api-key": key
-        }
-      }
-    );
+    const response = await fetch("https://odss-api.com/api/v1/bookmakers", {
+      headers: { "x-api-key": key }
+    });
 
     const data = await response.json();
-
-    if (!response.ok) {
-      return res.status(response.status).json({
-        error: data
-      });
-    }
+    if (!response.ok) return res.status(response.status).json({ error: data });
 
     res.json(data);
-
   } catch (error) {
-    res.status(500).json({
-      error: error.message
-    });
+    res.status(500).json({ error: error.message });
   }
 });
 
-// Quote prematch 1X2 di SNAI e SISAL.
+// Quote prematch 1X2.
 app.get("/api/odds", async (_req, res) => {
   try {
     const key = process.env.ODSS_API_KEY;
-
     if (!key) {
-      return res.status(503).json({
-        error: "Chiave ODSS_API_KEY non configurata."
-      });
+      return res.status(503).json({ error: "ODSS_API_KEY non configurata." });
     }
 
-    const oddsData = await cached(
-      "odds-prematch-1x2",
-      60 * 1000,
-      async () => {
-        const params = new URLSearchParams({
-          sport: "calcio",
-          market: "1x2",
-          bookmakers: "sisal,snai",
-          state: "prematch",
-          limit: "1000"
-        });
+    const oddsData = await cached("odds-prematch-1x2", 60 * 1000, async () => {
+      const params = new URLSearchParams({
+        sport: "calcio",
+        market: "1x2",
+        bookmakers: "sisal,snai",
+        state: "prematch",
+        limit: "1000"
+      });
 
-        const response = await fetch(
-          `https://odss-api.com/api/v1/odds?${params}`,
-          {
-            headers: {
-              "x-api-key": key
-            }
-          }
-        );
+      const response = await fetch(
+        `https://odss-api.com/api/v1/odds?${params}`,
+        { headers: { "x-api-key": key } }
+      );
 
-        const data = await response.json();
-
-        if (!response.ok) {
-          const err = new Error(JSON.stringify(data));
-          err.status = response.status;
-          throw err;
-        }
-
-        return data;
+      const data = await response.json();
+      if (!response.ok) {
+        const err = new Error(JSON.stringify(data));
+        err.status = response.status;
+        throw err;
       }
-    );
+
+      return data;
+    });
 
     const filteredOdds = (oddsData.odds || []).filter(item =>
       item.period === "full_time" &&
@@ -493,29 +505,20 @@ app.get("/api/odds", async (_req, res) => {
       count: filteredOdds.length,
       odds: filteredOdds
     });
-
   } catch (error) {
-    res.status(error.status || 500).json({
-      error: error.message
-    });
+    res.status(error.status || 500).json({ error: error.message });
   }
 });
 
-// Mostra il sito React quando si apre il dominio Render
+// Frontend React.
 const frontendPath = resolve(__dirname, "../dist");
-
 app.use(express.static(frontendPath));
 
 app.get("*", (req, res, next) => {
-  if (req.path.startsWith("/api/")) {
-    return next();
-  }
-
+  if (req.path.startsWith("/api/")) return next();
   res.sendFile(resolve(frontendPath, "index.html"));
 });
 
 app.listen(PORT, () => {
-  console.log(
-    `G-stars bet backend attivo su http://localhost:${PORT}`
-  );
+  console.log(`G-stars bet backend attivo sulla porta ${PORT}`);
 });

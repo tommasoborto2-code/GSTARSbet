@@ -1,0 +1,640 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap');
+
+:root {
+  font-family: 'DM Sans', sans-serif;
+  color: #f3f6ff;
+  background: #080d19;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background: radial-gradient(circle at 80% -10%, #1b3150 0, transparent 34%), #080d19;
+}
+
+button { font: inherit; cursor: pointer; }
+
+.app-shell {
+  max-width: 850px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 0 18px 34px;
+}
+
+.topbar {
+  height: 76px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  border-bottom: 1px solid #1d2a40;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+}
+
+.brand-mark {
+  height: 42px;
+  width: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #8fc2ff, #4b73da);
+  color: #071326;
+}
+
+.brand-copy { display: flex; flex-direction: column; gap: 1px; }
+.brand-copy strong { font: 700 20px 'Space Grotesk'; letter-spacing: -.7px; }
+.brand-copy strong span { color: #8dbbff; }
+.brand-copy small { font-size: 9px; letter-spacing: 1.6px; color: #7f91ae; }
+
+.live-indicator {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #a8e7c3;
+  background: #10291f;
+  padding: 8px 10px;
+  border-radius: 20px;
+}
+
+.live-indicator i, .pulse {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3ee18b;
+  margin-right: 5px;
+  box-shadow: 0 0 0 4px #3ee18b20;
+}
+
+main { padding-top: 24px; }
+
+.hero {
+  padding: 25px 22px 22px;
+  border: 1px solid #263d5b;
+  border-radius: 22px;
+  background: linear-gradient(135deg, #142640, #101a2d 68%, #15253d);
+  box-shadow: 0 18px 60px #0003;
+}
+
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #8dbbff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+}
+
+h1, h2, p { margin-top: 0; }
+
+h1 {
+  font: 700 clamp(29px, 7vw, 42px) 'Space Grotesk';
+  letter-spacing: -1.8px;
+  margin: 17px 0 8px;
+}
+
+h1 em { font-style: normal; color: #8dbbff; }
+
+.hero p {
+  color: #a7b6cc;
+  line-height: 1.55;
+  font-size: 13px;
+  max-width: 440px;
+  margin-bottom: 22px;
+}
+
+.hero-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.hero-stats div {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  align-items: center;
+  column-gap: 7px;
+  background: #ffffff09;
+  border: 1px solid #ffffff0d;
+  padding: 11px;
+  border-radius: 12px;
+}
+
+.hero-stats svg { width: 17px; color: #8dbbff; grid-row: span 2; }
+.hero-stats b { font: 700 17px 'Space Grotesk'; }
+.hero-stats small { font-size: 9px; color: #9eacc2; }
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 27px 0 13px;
+}
+
+.section-head h2, .markets h2 {
+  font: 700 22px 'Space Grotesk';
+  margin: 5px 0 0;
+  letter-spacing: -.6px;
+}
+
+.icon-button {
+  width: 40px;
+  height: 40px;
+  border: 1px solid #26354d;
+  background: #111d30;
+  color: #c5d5ed;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+}
+
+.mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  background: #101a2b;
+  border: 1px solid #1f2c42;
+  border-radius: 13px;
+  gap: 4px;
+}
+
+.mode-tabs button {
+  border: 0;
+  background: transparent;
+  color: #8798b2;
+  border-radius: 10px;
+  padding: 11px;
+  font-weight: 700;
+  font-size: 13px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+}
+
+.mode-tabs button.active { background: #243d61; color: white; }
+.sub-tabs { margin-top: 12px; }
+
+.league-scroll {
+  display: flex;
+  gap: 7px;
+  overflow: auto;
+  padding: 14px 0 9px;
+  scrollbar-width: none;
+}
+
+.league-scroll::-webkit-scrollbar { display: none; }
+
+.league-scroll button {
+  white-space: nowrap;
+  background: #111b2b;
+  border: 1px solid #25334a;
+  color: #aebbd0;
+  border-radius: 20px;
+  padding: 8px 12px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.league-scroll button.selected {
+  background: #dceaff;
+  color: #10213b;
+  border-color: #dceaff;
+}
+
+.updated {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #7587a2;
+  font-size: 10px;
+  margin: 4px 0 10px;
+}
+
+.match-list, .odds-list { display: grid; gap: 12px; }
+
+.match-card {
+  width: 100%;
+  text-align: left;
+  background: #101a2a;
+  border: 1px solid #23324a;
+  border-radius: 16px;
+  padding: 14px;
+  color: #f3f6ff;
+  transition: .15s;
+}
+
+.match-card:hover { border-color: #527caf; }
+
+.match-meta, .match-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #8fa1bb;
+  font-size: 10px;
+}
+
+.teams {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 15px 0;
+}
+
+.team { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.team img { width: 27px; height: 27px; object-fit: contain; }
+.team b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team.away { justify-content: flex-end; text-align: right; }
+
+.score {
+  font: 700 21px 'Space Grotesk';
+  white-space: nowrap;
+}
+
+.match-footer {
+  justify-content: flex-end;
+  color: #8dbbff;
+  border-top: 1px solid #ffffff0c;
+  padding-top: 10px;
+  font-weight: 700;
+  gap: 5px;
+}
+
+.notice, .empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #a8b7cc;
+  background: #111c2d;
+  border: 1px solid #23324a;
+  border-radius: 14px;
+  padding: 22px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.empty { padding: 30px; }
+
+.error-box {
+  display: flex;
+  gap: 12px;
+  background: #2a1b22;
+  border: 1px solid #68404a;
+  color: #ffdce2;
+  border-radius: 14px;
+  padding: 15px;
+  font-size: 12px;
+  margin: 14px 0;
+}
+
+.error-box svg { flex: none; }
+.error-box p { margin: 5px 0 0; color: #f0b9c3; }
+
+/* ELENCO QUOTE */
+
+.odds-counter {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 12px 15px;
+  margin-bottom: 4px;
+  background: rgba(22, 199, 132, .08);
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.odds-counter strong { font-size: 20px; color: #16c784; }
+
+.odds-card { padding: 18px; }
+.odds-card h3 { margin: 15px 0; font: 700 17px 'Space Grotesk'; }
+.odds-card h3 span { color: #7d91ad; }
+
+.odds-table { display: grid; gap: 7px; }
+
+.odds-line {
+  display: grid;
+  grid-template-columns: 28px 1fr auto 55px;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  background: #0b1423;
+  border: 1px solid #202f46;
+  border-radius: 9px;
+  font-size: 12px;
+}
+
+.odds-line > b { color: #8dbbff; }
+.odds-line > span { color: #a9b8ce; }
+.odds-line > strong { text-align: right; }
+.odds-line small { text-align: right; color: #8b9bb3; font-size: 9px; }
+
+.best-odd, .positive { color: #42d99a !important; font-weight: 800; }
+
+.primary-button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin-top: 15px;
+  padding: 13px;
+  border: 0;
+  border-radius: 10px;
+  color: #071326;
+  background: linear-gradient(135deg, #9bc8ff, #6598ed);
+  font-weight: 800;
+  font-size: 13px;
+}
+
+.primary-button svg:last-child { margin-left: auto; }
+
+/* PAGINA ANALISI */
+
+.analysis-page { padding-top: 8px; }
+
+.back-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 13px;
+  border: 1px solid #2a3d58;
+  border-radius: 10px;
+  background: #111d30;
+  color: #b9cbe3;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.analysis-heading {
+  padding: 25px 0 20px;
+}
+
+.analysis-heading h1 {
+  font-size: clamp(27px, 6vw, 38px);
+  line-height: 1.15;
+  margin: 13px 0 9px;
+  overflow-wrap: anywhere;
+}
+
+.analysis-heading h1 em { color: #718eaf; }
+.analysis-heading p { color: #879ab5; font-size: 12px; margin: 0; }
+
+.analysis-card, .recommendation-card {
+  margin: 14px 0;
+  padding: 19px;
+  border: 1px solid #293d59;
+  border-radius: 17px;
+  background: linear-gradient(145deg, #121f33, #0e1929);
+}
+
+.card-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 17px;
+}
+
+.card-title > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 31px;
+  height: 31px;
+  border-radius: 9px;
+  color: #9bc6ff;
+  background: #29466c;
+  font: 700 12px 'Space Grotesk';
+}
+
+.card-title h2 {
+  font: 700 17px 'Space Grotesk';
+  margin: 0 0 4px;
+}
+
+.card-title p { color: #8295b0; font-size: 11px; margin: 0; }
+
+.provider-advice {
+  display: grid;
+  gap: 8px;
+  padding: 15px;
+  border: 1px solid #345477;
+  border-radius: 12px;
+  background: #1b304c;
+}
+
+.provider-advice small, .recommendation-pick small {
+  color: #8dbbff;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.provider-advice strong {
+  font: 600 15px 'Space Grotesk';
+  line-height: 1.5;
+}
+
+.probability-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.probability-card {
+  display: grid;
+  gap: 6px;
+  padding: 13px 9px;
+  border: 1px solid #263852;
+  border-radius: 12px;
+  background: #0b1423;
+}
+
+.probability-card small {
+  color: #8dbbff;
+  font: 700 17px 'Space Grotesk';
+}
+
+.probability-card b { font: 700 22px 'Space Grotesk'; }
+.probability-card span { color: #8b9db6; font-size: 9px; line-height: 1.3; }
+
+.best-odds-table { display: grid; }
+
+.table-head, .best-odds-row {
+  display: grid;
+  grid-template-columns: 1.2fr .8fr 1.2fr;
+  gap: 8px;
+  align-items: center;
+}
+
+.table-head {
+  padding: 10px 0;
+  color: #8295b0;
+  font-size: 10px;
+  border-bottom: 1px solid #293a52;
+}
+
+.best-odds-row {
+  padding: 13px 0;
+  border-bottom: 1px solid #ffffff10;
+  font-size: 12px;
+}
+
+.best-odds-row > b { display: grid; gap: 3px; }
+.best-odds-row > b small { color: #8193ad; font-size: 9px; font-weight: 400; }
+.best-odds-row > span { color: #c4d2e6; }
+.best-odds-row > strong { color: #42d99a; text-align: right; }
+
+.small-note {
+  color: #8092ac;
+  font-size: 10px;
+  line-height: 1.55;
+  margin: 12px 0 0;
+}
+
+.value-row {
+  padding: 13px 0;
+  border-bottom: 1px solid #ffffff10;
+}
+
+.value-row-heading, .value-row-detail {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.value-row-heading b { font-size: 12px; }
+.value-row-heading span { color: #8dbbff; font-size: 11px; }
+.value-row-detail { margin-top: 8px; color: #9aabc2; font-size: 11px; }
+.value-row-detail strong { font-size: 13px; }
+.neutral { color: #c1ccdc; }
+
+.recommendation-card {
+  border-color: #38644f;
+  background: linear-gradient(145deg, #142b2b, #101d2a);
+}
+
+.recommendation-pick {
+  display: grid;
+  gap: 9px;
+  padding: 16px;
+  background: #0c201e;
+  border: 1px solid #285b49;
+  border-radius: 12px;
+}
+
+.recommendation-pick strong {
+  font: 700 21px 'Space Grotesk';
+  color: #b5f3d4;
+}
+
+.recommendation-pick div {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+  color: #8edab5;
+  font-size: 11px;
+}
+
+.recommendation-card > p {
+  margin: 12px 0 0;
+  color: #a4b9b5;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.no-recommendation {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 11px;
+  background: #25271f;
+  color: #e6d9a8;
+}
+
+.no-recommendation svg { flex: none; }
+.no-recommendation b { font-size: 12px; }
+.no-recommendation p { margin: 6px 0 0; color: #b9b49c; font-size: 11px; line-height: 1.5; }
+
+.data-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid #ffffff10;
+  font-size: 12px;
+  color: #9eacc0;
+}
+
+.data-line b { color: #f3f6ff; text-align: right; }
+
+.responsible-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 18px 0;
+  padding: 14px;
+  border: 1px solid #293c55;
+  border-radius: 12px;
+  background: #101b2b;
+  color: #91a5bf;
+}
+
+.responsible-note svg { flex: none; color: #8dbbff; }
+.responsible-note p { margin: 0; font-size: 10px; line-height: 1.6; }
+.loading-panel { margin: 20px 0; }
+
+footer {
+  border-top: 1px solid #1e2b40;
+  padding: 17px 2px;
+  margin-top: 30px;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: #6f819b;
+  font-size: 10px;
+}
+
+footer b { color: #a9bad3; }
+
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (min-width: 650px) {
+  .app-shell { padding-left: 28px; padding-right: 28px; }
+  .hero { padding: 32px; }
+  .match-list { grid-template-columns: 1fr 1fr; }
+  .analysis-card, .recommendation-card { padding: 23px; }
+}
+
+@media (max-width: 500px) {
+  .app-shell { padding-left: 12px; padding-right: 12px; }
+  .hero-stats div { padding: 8px 6px; }
+  .hero-stats small { font-size: 8px; }
+  .team b { font-size: 10px; }
+  .score { font-size: 18px; }
+  .analysis-card, .recommendation-card { padding: 15px; }
+  .best-odds-row, .table-head { grid-template-columns: .8fr .8fr 1.3fr; }
+  .best-odds-row { font-size: 10px; }
+  .odds-line { grid-template-columns: 22px 1fr auto 43px; gap: 5px; font-size: 10px; }
+  footer { flex-direction: column; }
+}

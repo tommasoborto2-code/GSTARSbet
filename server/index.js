@@ -501,6 +501,19 @@ app.get("/api/odds", async (_req, res) => {
   }
 });
 
+// Mostra il sito React quando si apre il dominio Render
+const frontendPath = resolve(__dirname, "../dist");
+
+app.use(express.static(frontendPath));
+
+app.get("*", (req, res, next) => {
+  if (req.path.startsWith("/api/")) {
+    return next();
+  }
+
+  res.sendFile(resolve(frontendPath, "index.html"));
+});
+
 app.listen(PORT, () => {
   console.log(
     `G-stars bet backend attivo su http://localhost:${PORT}`
